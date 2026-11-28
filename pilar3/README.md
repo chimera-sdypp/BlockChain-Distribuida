@@ -34,12 +34,12 @@ tofu init -backend-config="bucket=$PROYECTO-tfstate"
 tofu apply -var proyecto=$PROYECTO
 
 # Las salidas se cargan como variables del repo (no son secretos)
-for v in GCP_PROYECTO GCP_WIF_PROVEEDOR GCP_CUENTA_CI GCP_REGISTRO GATEWAY_URL; do
+for v in GCP_PROYECTO GCP_WIF_PROVEEDOR GCP_CUENTA_CI GCP_CUENTA_PLAN GCP_REGISTRO GATEWAY_URL; do
   gh variable set $v --body "$(tofu output -raw $v)"
 done
 ```
 
-El proveedor OIDC sólo acepta tokens de `chimera-sdypp/BlockChain-Distribuida`. El pipeline recibe un token de GCP que vence en 1 h.
+El proveedor OIDC sólo acepta tokens de `chimera-sdypp/BlockChain-Distribuida`. El pipeline recibe un token de GCP que vence en 1 h. Un PR entra como `chimera-ci-plan` (sólo lectura) y sólo un token de `main` entra como `ci-github` (ver [Permisos](#permisos)).
 
 ## Permisos
 
@@ -52,7 +52,39 @@ Las cuentas de servicio y sus roles en el proyecto viven en `bootstrap/`, que ap
 | `escalador` | `objectAdmin` | Sólo `vms-instancias/` en el bucket de states, más listar el bucket | Su state; no puede leer ni pisar el de `infra`, `vms` ni `bootstrap` |
 | `escalador` | `serviceAccountUser` | Sólo la cuenta `minero-cpu` | Ponérsela a las VMs que crea |
 | `minero-cpu` | `artifactregistry.reader`, `logging.logWriter` | El proyecto | Bajar la imagen y escribir logs |
+| `ci-github` (apply) | `compute.networkAdmin`, `compute.securityAdmin`, `compute.instanceAdmin.v1`, `container.admin`, `artifactregistry.writer` | El proyecto. Sólo la obtiene un token de `refs/heads/main` | Crear la red, el firewall, el cluster y la plantilla, desplegar en GKE y subir imágenes |
+| `ci-github` | `serviceAccountUser` | Sólo las cuentas `gke-nodos` y `minero-cpu` | Ponérselas a los nodegroups y a la plantilla |
 | `ci-github` | `serviceAccountAdmin` | Sólo la cuenta `escalador` | `infra/` le pone el binding de Workload Identity |
+| `ci-github` | `objectAdmin` | El bucket de states | Leer y escribir los states y el lock; no puede cambiar el IAM del bucket |
+| `chimera-ci-plan` (PR) | `viewer`, `iam.securityReviewer` | El proyecto. La obtiene cualquier rama del repo | `tofu plan` de `infra/` y `vms/`: leer la red, el cluster, las cuentas y sus políticas |
+| `chimera-ci-plan` | `objectViewer` | Sólo `infra/` y `vms/` en el bucket, más listar el bucket | Leer esos states; no lee los de `bootstrap` ni `vms-instancias`, ni Secret Manager, y no escribe nada |
+| `gke-nodos` | `logging.logWriter`, `monitoring.metricWriter`, `artifactregistry.reader` | El proyecto | Logs, métricas y bajar las imágenes sin pull secrets |
+
+**El plan de los PR corre sin lock** (`-lock=false`): la cuenta de plan no puede escribir nada, ni el lock. Si alguien aplica mientras corre, ese plan queda viejo y el siguiente lo muestra. El plan de un push a `main`, que después aplica, sí toma el lock.
+
+`ci-github` sigue pudiendo borrar cualquier VM del proyecto (`instanceAdmin.v1`, para la plantilla) y administrar GKE: es la cuenta de apply. Por eso sólo la obtiene `main`, y a `main` sólo se llega por PR.
+
+### Protecciones de GitHub
+
+- **El environment `produccion`** (los secretos de RabbitMQ, Redis, Grafana y la clave del escalador) sólo se puede usar desde `main`, sin revisores, para que el deploy siga siendo automático.
+- **La rama `main`** sólo recibe cambios por PR, con los checks de `ci.yml` en verde y sin aprobaciones obligatorias. No se exigen los planes: tienen filtros de rutas y un check obligatorio que no corre bloquea el PR para siempre. Un plan que falla igual queda en rojo en el PR.
+
+```bash
+REPO=chimera-sdypp/BlockChain-Distribuida
+gh api -X PUT repos/$REPO/environments/produccion --input - <<'JSON'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+gh api -X POST repos/$REPO/environments/produccion/deployment-branch-policies -f name=main -f type=branch
+
+gh api -X PUT repos/$REPO/branches/main/protection --input - <<'JSON'
+{
+  "required_status_checks": {"strict": false, "contexts": ["gitleaks / gitleaks", "Pilar 2 · tests e imagen", "Minero GPU · imagen (GHCR)"]},
+  "enforce_admins": true,
+  "required_pull_request_reviews": {"required_approving_review_count": 0},
+  "restrictions": null
+}
+JSON
+```
 
 ### Comprobar los permisos del escalador
 
@@ -83,13 +115,28 @@ Las cuentas `escalador` y `minero-cpu` existían en los states de `infra` y `vms
 3. **Borrar `bootstrap/migracion.tf`** en un PR aparte: en un proyecto nuevo los imports fallarían. El plan de `bootstrap` tiene que dar «sin cambios».
 4. Las pruebas de arriba.
 
+### Migración de BC-110 (una vez, después de la de BC-111)
+
+Hace falta que la de BC-111 ya esté en `main`: el Pipeline 4 borra los permisos viejos del escalador con los roles que `ci-github` pierde acá.
+
+1. **Owner, desde `pilar3/bootstrap/`:** el `plan` tiene que mostrar 4 imports (`gke-nodos` y sus tres roles), la cuenta `chimera-ci-plan` con sus permisos, el binding de `ci-github` reemplazado (de todo el repo a `refs/heads/main`), los `serviceAccountUser` sobre `gke-nodos` y `minero-cpu`, el bucket de `storage.admin` a `objectAdmin`, y que se borran `projectIamAdmin`, `serviceAccountAdmin`, `serviceAccountUser` y `secretmanager.admin` del proyecto. Después, `tofu apply`.
+2. `gh variable set GCP_CUENTA_PLAN --body "$(tofu output -raw GCP_CUENTA_PLAN)"`.
+3. **Merge a `main` enseguida:** el Pipeline 1 olvida `gke-nodos` (`removed`). Hasta ese merge, un push a `main` que toque `infra/` fallaría, porque el código viejo todavía maneja la cuenta.
+4. Las protecciones de GitHub de arriba (después de que `ci.yml` llame al gitleaks reusable, BC-112: el nombre del check cambia).
+5. **Pruebas:**
+   - un PR de prueba que toque `infra/` y `vms/`: el plan anda y se comenta; un paso temporal que escriba en GCP (por ejemplo, `gcloud compute addresses create prueba-plan --region us-central1`) falla por permisos;
+   - *Run workflow* de «Preparar prueba» desde otra rama: GitHub lo rechaza por el environment;
+   - un `git push` directo a `main`: GitHub lo rechaza;
+   - el próximo merge a `main` aplica y despliega como antes.
+
+
 ## Pipeline 1 · Cluster
 
-- **En un PR:** gitleaks, `tofu fmt`, `validate` y `plan`. El plan queda comentado en el PR.
+- **En un PR:** gitleaks, `tofu fmt`, `validate` y `plan` (con la cuenta de plan y sin lock). El plan queda comentado en el PR.
 - **Al mergear a `main`:** `apply`.
 - **Nodegroups:** `infra` tiene 1 nodo y taint `nodegroup=infra:NoSchedule`; `apps`, 1 nodo (los requests de cada uno suman ~0,5 vCPU). Las máquinas son `e2-standard-2` **spot** con disco estándar de 30 GB: si GCP se lleva un nodo, GKE crea otro y los pods vuelven.
 - **Cuentas de servicio:**
-  - La de los nodos (`gke-nodos`) baja las imágenes de Artifact Registry, así que no hacen falta pull secrets.
+  - La de los nodos (`gke-nodos`) baja las imágenes de Artifact Registry, así que no hacen falta pull secrets. La crea `bootstrap/`.
   - La del escalador entra a GCP desde el ServiceAccount `blockchain/escalador` por Workload Identity. La cuenta y sus permisos los crea `bootstrap/` (ver [Permisos](#permisos)); acá sólo va el binding de Workload Identity, que necesita el pool del cluster.
 - **Costo estimado:** ≈ USD 0,10/h (≈ USD 2,5/día): 2 nodos spot, los 2 LoadBalancer (Traefik y gateway, lo que más pesa) y los discos. El cluster zonal no paga la administración. **Cobra desde que existe:** al terminar, `tofu destroy`.
 
@@ -127,7 +174,7 @@ Para conectarse: `tofu output -raw conectarse`.
 
 ## Pipeline 4 · VMs minero-cpu
 
-- **En un PR:** gitleaks, build de la imagen del minero CPU, `fmt`, `validate` (también de `instancias/`) y `plan` comentado.
+- **En un PR:** gitleaks, build de la imagen del minero CPU, `fmt`, `validate` (también de `instancias/`) y `plan` comentado (con la cuenta de plan y sin lock).
 - **Al mergear a `main`:** push de la imagen a Artifact Registry (tag = sha) y `apply` de la plantilla. Necesita la variable `GATEWAY_URL`, la URL de los mineros (`https://gateway-chimera.duckdns.org`).
 - **La VM:** Container-Optimized OS con un startup-script ([`arrancar.sh`](vms/arrancar.sh)) que:
   1. genera su clave Ed25519 la primera vez (el minero la guarda en `/var/lib/minero`) y publica sólo la pública en sus guest attributes (`minero/publica`); el escalador la lee y firma su alta delegada (BC-57, BC-95). La privada no sale de la VM;

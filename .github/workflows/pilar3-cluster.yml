@@ -54,14 +54,19 @@ jobs:
         if: vars.GCP_PROYECTO != ''
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVEEDOR }}
-          service_account: ${{ vars.GCP_CUENTA_CI }}
+          # Un PR (cualquier rama) sólo puede entrar como la cuenta de plan, de sólo lectura; la de apply
+          # sólo la obtiene un token de refs/heads/main (BC-110, ver pilar3/README.md «Permisos»).
+          service_account: ${{ github.event_name == 'pull_request' && vars.GCP_CUENTA_PLAN || vars.GCP_CUENTA_CI }}
 
       - name: Plan
         if: vars.GCP_PROYECTO != ''
+        env:
+          # La cuenta de plan no puede escribir el lock: el plan de un PR es para mirar. El de main, que aplica, lo toma.
+          LOCK: ${{ github.event_name == 'pull_request' && '-lock=false' || '-lock=true' }}
         run: |
           tofu init -reconfigure -input=false -backend-config="bucket=${{ vars.GCP_PROYECTO }}-tfstate"
           set -o pipefail   # sin esto, el tee se come el error de tofu y el paso da verde
-          tofu plan -input=false -no-color -out=plan.bin | tee plan.txt
+          tofu plan -input=false -no-color "$LOCK" -out=plan.bin | tee plan.txt
 
       - name: Comentar el plan en el PR
         if: vars.GCP_PROYECTO != '' && github.event_name == 'pull_request'

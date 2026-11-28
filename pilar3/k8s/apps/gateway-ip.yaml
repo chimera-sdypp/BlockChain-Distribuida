@@ -1,6 +1,6 @@
 # El LoadBalancer del gateway con la IP fija de bootstrap/ (así no cambia al recrear el cluster).
 # IP_GATEWAY lo reemplaza el Pipeline 3 con la variable GATEWAY_IP.
-# BC-105: en GKE los mineros entran sólo por HTTPS (https://chimera-gateway.duckdns.org, puerto 443 → 8443 del pod,
+# BC-105: en GKE los mineros entran sólo por HTTPS (https://gateway-chimera.duckdns.org, puerto 443 → 8443 del pod,
 # con el certificado del Secret gateway-tls). El 8081 por HTTP del manifiesto de k3s no se publica.
 apiVersion: v1
 kind: Service

@@ -14,7 +14,7 @@ variable "imagen" {
 }
 
 variable "gateway_url" {
-  description = "URL pública del gateway: https://chimera-gateway.duckdns.org (BC-105)"
+  description = "URL pública del gateway: https://gateway-chimera.duckdns.org (BC-105)"
   type        = string
 }
 

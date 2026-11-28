@@ -24,7 +24,7 @@ output "GATEWAY_IP" {
 }
 
 output "GATEWAY_URL" {
-  value = "https://chimera-gateway.duckdns.org"
+  value = "https://gateway-chimera.duckdns.org"
 }
 
 output "INGRESO_IP" {

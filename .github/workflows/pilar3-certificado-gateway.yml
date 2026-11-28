@@ -1,4 +1,4 @@
-# Certificado del gateway (BC-105): los mineros entran por https://chimera-gateway.duckdns.org. El nombre apunta a la
+# Certificado del gateway (BC-105): los mineros entran por https://gateway-chimera.duckdns.org. El nombre apunta a la
 # IP fija del LoadBalancer del gateway (no a Traefik), así que cert-manager no puede validar por HTTP-01: Let's Encrypt
 # pide el desafío en el puerto 80 de esa IP y ahí no hay nada. Se valida por DNS-01: lego publica un TXT en DuckDNS
 # con DUCKDNS_TOKEN (secreto del environment produccion; el token no entra al cluster) y deja el certificado en el
@@ -34,7 +34,7 @@ concurrency:
   group: pilar3-certificado-gateway
 
 env:
-  DOMINIO: chimera-gateway.duckdns.org
+  DOMINIO: gateway-chimera.duckdns.org
   LEGO_VERSION: "5.8.1"
   # SHA-256 de lego_v5.8.1_linux_amd64.tar.gz, del checksums.txt del release oficial
   # (https://github.com/go-acme/lego/releases/tag/v5.8.1). Al subir de versión, cambiar los dos.

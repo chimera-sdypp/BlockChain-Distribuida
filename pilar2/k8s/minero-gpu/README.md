@@ -1,6 +1,6 @@
 # Mineros GPU en el k3s de una PC con NVIDIA (BC-36)
 
-El [minero GPU](../../minero_gpu/) corre en el k3s de la PC de un integrante (RTX 4060) y le habla al gateway de GKE por su IP pública. Va aparte de `k8s/kustomization.yaml` porque es otro cluster.
+El [minero GPU](../../minero_gpu/) corre en el k3s de la PC de un integrante (RTX 4060) y le habla al gateway de GKE por HTTPS (`https://gateway-chimera.duckdns.org`, BC-105). Va aparte de `k8s/kustomization.yaml` porque es otro cluster.
 
 | Archivo | Qué hace |
 |---|---|
@@ -26,7 +26,7 @@ El device plugin es el que le dice a Kubernetes que el nodo tiene una GPU (`nvid
 
 ```bash
 export KUBECONFIG=~/.kube/config
-export GATEWAY_URL=http://<IP pública del gateway>:8081
+export GATEWAY_URL=https://gateway-chimera.duckdns.org
 pilar2/k8s/minero-gpu/desplegar.sh 1
 # con el KUBECONFIG del cluster del sistema, aprobar la cuenta que mostró:
 pilar2/k8s/aprobar.sh <cuenta> minero minero-gpu-0
@@ -41,7 +41,7 @@ pilar2/k8s/aprobar.sh <cuenta> minero minero-gpu-0
 
 ```bash
 kubectl -n mineros-gpu logs minero-gpu-0 --tail=20              # su cuenta, bench, rangos tomados y shares
-GATEWAY_URL=http://<IP del gateway>:8081 pilar2/k8s/minero-gpu/verificar.sh
+GATEWAY_URL=https://gateway-chimera.duckdns.org pilar2/k8s/minero-gpu/verificar.sh
 ```
 
 Cada pod tiene que aparecer como `gpu`, vivo y con su bench. `verificar.sh` termina con código 0 si hay al menos un GPU vivo (o los que se le pidan: `verificar.sh 2`).

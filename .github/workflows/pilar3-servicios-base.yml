@@ -19,6 +19,7 @@ on:
       - "pilar2/k8s/redis.yaml"
       - "pilar2/k8s/redis/**"
       - "pilar2/k8s/monitoreo/**"
+      - "pilar2/k8s/network-policies.yaml"
       - ".github/workflows/pilar3-servicios-base.yml"
   push:
     branches: [main]
@@ -33,6 +34,7 @@ on:
       - "pilar2/k8s/redis.yaml"
       - "pilar2/k8s/redis/**"
       - "pilar2/k8s/monitoreo/**"
+      - "pilar2/k8s/network-policies.yaml"
       - ".github/workflows/pilar3-servicios-base.yml"
   workflow_dispatch:
 

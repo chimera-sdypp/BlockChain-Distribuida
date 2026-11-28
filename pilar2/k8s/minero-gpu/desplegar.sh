@@ -2,7 +2,7 @@
 # Despliega (o escala) los mineros GPU en el k3s de una PC con NVIDIA (BC-36).
 #
 #   export KUBECONFIG=~/.kube/config                       # el del k3s local
-#   export GATEWAY_URL=http://<IP pública del gateway>:8081
+#   export GATEWAY_URL=https://gateway-chimera.duckdns.org
 #   ./desplegar.sh 2                                       # 2 réplicas = 2 mineros (por defecto 1; 0 los apaga)
 #
 # Cada réplica firma con su propia clave (BC-57): sale de su nombre (minero-gpu-0, -1…) y de una semilla
@@ -91,4 +91,4 @@ if [[ "$REPLICAS" -gt 0 ]]; then
     done
 fi
 kubectl -n "$NAMESPACE" get pods -l app=minero-gpu -o wide
-echo "Listo. Para ver que se registraron en el gateway: GATEWAY_URL=http://<IP del gateway>:8081 ./verificar.sh"
+echo "Listo. Para ver que se registraron en el gateway: GATEWAY_URL=https://gateway-chimera.duckdns.org ./verificar.sh"

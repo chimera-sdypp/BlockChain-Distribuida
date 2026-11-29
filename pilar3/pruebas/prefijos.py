@@ -2,14 +2,16 @@
 
 Tiempo por bloque: desde que el NCT publica la tarea hasta que confirma el bloque (los mismos dos
 puntos que `blockchain_tiempo_bloque_segundos`), sacado de los logs del NCT. Si la tarea vuelve sin
-solución (con 8 caracteres pasa en ~37 % de los bloques: 16^8 = 2^32 = ESPACIO_NONCES) y el NCT la
-rearma, cuenta desde la primera publicación. Por bloque manda una transacción y espera la ventana.
+solución y el NCT la rearma, cuenta desde la primera publicación. Por bloque manda una transacción y
+espera la ventana. Con cada largo sube ESPACIO_NONCES a 16^largo × 4 (como mínimo 2^32), lo que pide el
+TrP para arrancar (BC-73). No baja del piso de prefijo del génesis (v4, BC-97): en GKE, 6.
 
     python pilar3/pruebas/prefijos.py --api http://<traefik> --salida gpu.csv
     python pilar3/pruebas/prefijos.py --api http://<traefik> --salida cpu.csv --tipo cpu --maximo 600
 
 Usa el `kubectl` del cluster (KUBECONFIG) para cambiar el prefijo y leer logs. Al terminar (o con
-Ctrl+C) deja el TrP como estaba: PREFIJO_BASE=6 y el ajuste prendido. Las transacciones van firmadas
+Ctrl+C) deja PREFIJO_BASE, AJUSTAR_PREFIJO y ESPACIO_NONCES del TrP como estaban. Con prefijos largos,
+correrlo después de `preparar.sh condiciones P 0 F`, que apaga la bajada de emergencia del NCT. Las transacciones van firmadas
 por la primera cuenta de firmar.py: correrlo con el Python de pilar2 (pilar2/.venv/bin/python).
 """
 
@@ -51,13 +53,24 @@ def kubectl(*args):
     return subprocess.run(["kubectl", "-n", NS, *args], check=True, capture_output=True, text=True).stdout
 
 
-def fijar_prefijo(largo):
-    """None: vuelve al prefijo del sistema (6, ajustado a la potencia viva)."""
-    if largo is None:
-        kubectl("set", "env", "deploy/trp", "PREFIJO_BASE=6", "AJUSTAR_PREFIJO-")
-    else:
-        kubectl("set", "env", "deploy/trp", f"PREFIJO_BASE={largo}", "AJUSTAR_PREFIJO=0")
+VARIABLES_TRP = ("PREFIJO_BASE", "AJUSTAR_PREFIJO", "ESPACIO_NONCES")
+
+
+def entorno_trp():
+    """Las VARIABLES_TRP del TrP tal como están (None si no está puesta), para devolverlas al terminar."""
+    entorno = json.loads(kubectl("get", "deploy/trp", "-o", "json"))["spec"]["template"]["spec"]["containers"][0]
+    valores = {v["name"]: v.get("value") for v in entorno.get("env", [])}
+    return {nombre: valores.get(nombre) for nombre in VARIABLES_TRP}
+
+
+def fijar_trp(valores):
+    """Pone (o saca, con None) variables del TrP y espera el rollout."""
+    kubectl("set", "env", "deploy/trp", *(f"{k}={v}" if v is not None else f"{k}-" for k, v in valores.items()))
     kubectl("rollout", "status", "deploy/trp", "--timeout=300s")
+
+
+def fijar_prefijo(largo):
+    fijar_trp({"PREFIJO_BASE": largo, "AJUSTAR_PREFIJO": 0, "ESPACIO_NONCES": max(2**32, 16**largo * 4)})
 
 
 def punta(base):
@@ -144,11 +157,15 @@ def main():
     largos = range(int(desde_largo), int(hasta_largo or desde_largo) + 1)
     base = args.api.rstrip("/")
     gateway = gateway_url(args.gateway)
+    piso = api(base, "/api/cadena").get("prefijo_minimo", 1)
+    if largos.start < piso:
+        sys.exit(f"el génesis de esta cadena pone un piso de prefijo de {piso}: --prefijos desde {piso}")
 
     gpus, cpus = vivos(gateway)
     if (args.tipo == "gpu" and (not gpus or cpus)) or (args.tipo == "cpu" and (not cpus or gpus)):
         sys.exit(f"para la corrida {args.tipo} tienen que estar vivos sólo mineros {args.tipo}: hay {gpus} GPU y {cpus} CPU")
 
+    antes = entorno_trp()
     with open(args.salida, "a", newline="") as archivo:
         escritor = csv.DictWriter(archivo, COLUMNAS)
         if archivo.tell() == 0:
@@ -173,8 +190,8 @@ def main():
                     archivo.flush()
                     print(f"   bloque {numero}: {segundos:7.2f} s, {rearmados} rearmados, {minero}", flush=True)
         finally:
-            print("== devuelvo el TrP a PREFIJO_BASE=6 con ajuste", flush=True)
-            fijar_prefijo(None)
+            print(f"== devuelvo el TrP a como estaba: {antes}", flush=True)
+            fijar_trp(antes)
 
 
 if __name__ == "__main__":

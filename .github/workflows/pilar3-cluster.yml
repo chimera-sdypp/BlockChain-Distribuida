@@ -76,6 +76,34 @@ jobs:
           { echo '### Pipeline 1 · tofu plan'; echo '```'; tail -c 60000 plan.txt; echo '```'; } > comentario.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file comentario.md
 
+      # PRUEBA DE BC-110, NO MERGEAR: con la cuenta de plan, cada escritura o lectura prohibida tiene que
+      # fallar por permisos. El paso da verde sólo si todas fallan así.
+      - name: "Prueba BC-110: la cuenta de plan no puede escribir"
+        if: vars.GCP_PROYECTO != '' && github.event_name == 'pull_request'
+        env:
+          BUCKET: gs://${{ vars.GCP_PROYECTO }}-tfstate
+          PROYECTO: ${{ vars.GCP_PROYECTO }}
+        run: |
+          gcloud auth list --filter=status:ACTIVE --format='value(account)'
+          fallo=0
+          esperar_403() {
+            local que=$1; shift
+            if salida=$("$@" 2>&1); then
+              echo "::error::$que: anduvo, y la cuenta de plan no tendría que poder"; fallo=1
+            elif grep -qiE '403|denied|permission|forbidden' <<<"$salida"; then
+              echo "OK · $que: rechazado por permisos"; grep -iE '403|denied|permission|forbidden' <<<"$salida" | head -2
+            else
+              echo "::error::$que: falló, pero no por permisos"; echo "$salida" | tail -5; fallo=1
+            fi
+          }
+          echo prueba > prueba-bc110.txt
+          esperar_403 "escribir en el bucket de states" gcloud storage cp prueba-bc110.txt "$BUCKET/infra/prueba-bc110.txt"
+          esperar_403 "leer el state de vms-instancias" gcloud storage cat "$BUCKET/vms-instancias/default.tfstate"
+          esperar_403 "leer el state de bootstrap" gcloud storage cat "$BUCKET/bootstrap/default.tfstate"
+          esperar_403 "crear una IP en el proyecto" gcloud compute addresses create prueba-bc110 --region us-central1 --project "$PROYECTO"
+          esperar_403 "tofu apply del plan" tofu apply -input=false -auto-approve -no-color plan.bin
+          exit $fallo
+
       - name: Apply
         if: vars.GCP_PROYECTO != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: tofu apply -input=false -auto-approve plan.bin

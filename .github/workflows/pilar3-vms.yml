@@ -1,4 +1,5 @@
 # Pipeline 4 (BC-35): la imagen del minero CPU y la plantilla de sus VMs (pilar3/vms/).
+# PRUEBA DE BC-110, NO MERGEAR: este comentario sólo dispara el plan de las VMs con la cuenta de plan.
 # PR → build de la imagen, fmt, validate y plan (comentado en el PR).
 # Merge a main → push de la imagen a Artifact Registry y apply de la plantilla.
 # Cuántas VMs hay no lo decide este pipeline: lo decide el escalador (vms/instancias/, otro state).

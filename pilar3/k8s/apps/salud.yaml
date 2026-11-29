@@ -23,6 +23,18 @@ spec:
   ports:
     - { name: http, port: 8080, targetPort: http }
 ---
+# En GKE el Service del gateway publica sólo el 443 de los mineros (BC-105, gateway-ip.yaml): su /health por Traefik
+# va por este, interno, al 8080 del pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-salud
+  labels: { app: gateway }
+spec:
+  selector: { app: gateway }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -46,4 +58,4 @@ spec:
           - { path: /salud/frontend, pathType: Exact, backend: { service: { name: frontend, port: { name: http } } } }
           - { path: /salud/nct, pathType: Exact, backend: { service: { name: nct, port: { name: http } } } }
           - { path: /salud/trp, pathType: Exact, backend: { service: { name: trp, port: { name: http } } } }
-          - { path: /salud/gateway, pathType: Exact, backend: { service: { name: gateway, port: { name: http } } } }
+          - { path: /salud/gateway, pathType: Exact, backend: { service: { name: gateway-salud, port: { name: http } } } }

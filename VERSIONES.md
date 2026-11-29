@@ -1,8 +1,15 @@
 # Versiones
 
-Versión actual: **0.10.4** (29/11/2026)
+Versión actual: **0.10.5** (29/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.10.5 — 29/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **`/salud/gateway` responde otra vez** (#130). Desde la v0.9.2, el Service del gateway en GKE publica sólo el 443 de los mineros (BC-105), y la ruta de Traefik apuntaba a un puerto `http` que ya no existía: daba 404. Ahora va por `gateway-salud`, un Service interno al 8080 del pod.
+- **El certificado del gateway se pide desde `main`** (#131, BC-110). El `schedule` y el `workflow_run` corren en la rama por defecto (`dev`), que desde la 0.10.3 no tiene `produccion` ni `ci-github`. Ahora sólo relanzan el workflow en `main` con `workflow_dispatch`, y esa corrida es la que lo renueva.
 
 ## 0.10.4 — 29/11/2026
 

@@ -6,6 +6,10 @@
 #
 # Corre los lunes, después de cada Pipeline 2 en main (un cluster recién creado no tiene el Secret) y a mano. Sólo pide
 # uno nuevo si el del Secret vence en menos de 30 días (Let's Encrypt da 90), o con «forzar».
+#
+# El schedule y el workflow_run corren en la rama por defecto (dev), y desde BC-110 el environment produccion y la
+# cuenta ci-github son sólo de main. Por eso esas dos corridas no piden nada: relanzan este workflow en main con
+# workflow_dispatch (el GITHUB_TOKEN puede disparar un workflow_dispatch), y es esa corrida la que pide el certificado.
 name: "Pilar 3 · Certificado del gateway"
 
 on:
@@ -46,11 +50,24 @@ jobs:
     permissions:
       contents: read
 
+  relanzar:
+    name: Relanzar en main
+    needs: [gitleaks]
+    # Tras el Pipeline 2, sólo si salió bien; nunca sin la nube (falta-nube, BC-31).
+    if: vars.GCP_PROYECTO != '' && github.event_name != 'workflow_dispatch' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write   # sólo para el workflow_dispatch; sin id-token ni environment: no entra a GCP
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pilar3-certificado-gateway.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   certificado:
     name: Certificado de ${{ github.event_name == 'workflow_dispatch' && inputs.prueba && 'prueba' || 'producción' }}
     needs: [gitleaks]
-    # Tras el Pipeline 2, sólo si salió bien; nunca sin la nube (falta-nube, BC-31).
-    if: vars.GCP_PROYECTO != '' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    # Sólo a mano o relanzado por el job de arriba: desde main, que es lo único que acepta produccion (BC-110).
+    if: vars.GCP_PROYECTO != '' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: produccion
     env:

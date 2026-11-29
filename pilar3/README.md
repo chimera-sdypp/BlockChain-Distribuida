@@ -28,6 +28,12 @@ PROYECTO=<id-del-proyecto>
 gcloud storage buckets create gs://$PROYECTO-tfstate --project $PROYECTO --location us-central1 \
   --uniform-bucket-level-access
 gcloud storage buckets update gs://$PROYECTO-tfstate --versioning
+# GCS le da a todo viewer del proyecto lectura de todos los objetos (projectViewer → legacyObjectReader).
+# La cuenta de plan es viewer: sin esto leería los states de bootstrap y vms-instancias (BC-110).
+for r in legacyBucketReader legacyObjectReader; do
+  gcloud storage buckets remove-iam-policy-binding gs://$PROYECTO-tfstate --member=projectViewer:$PROYECTO \
+    --role=roles/storage.$r --condition=None
+done
 
 cd pilar3/bootstrap
 tofu init -backend-config="bucket=$PROYECTO-tfstate"
@@ -57,7 +63,7 @@ Las cuentas de servicio y sus roles en el proyecto viven en `bootstrap/`, que ap
 | `ci-github` | `serviceAccountAdmin` | Sólo la cuenta `escalador` | `infra/` le pone el binding de Workload Identity |
 | `ci-github` | `objectAdmin` | El bucket de states | Leer y escribir los states y el lock; no puede cambiar el IAM del bucket |
 | `chimera-ci-plan` (PR) | `viewer`, `iam.securityReviewer` | El proyecto. La obtiene cualquier rama del repo | `tofu plan` de `infra/` y `vms/`: leer la red, el cluster, las cuentas y sus políticas |
-| `chimera-ci-plan` | `objectViewer` | Sólo `infra/` y `vms/` en el bucket, más listar el bucket | Leer esos states; no lee los de `bootstrap` ni `vms-instancias`, ni Secret Manager, y no escribe nada |
+| `chimera-ci-plan` | `objectViewer` | Sólo `infra/` y `vms/` en el bucket, más listar el bucket | Leer esos states; no lee los de `bootstrap` ni `vms-instancias`, ni Secret Manager, y no escribe nada. Para que valga, el bucket no tiene los bindings legacy de `projectViewer`: si no, todo viewer lee todos los states |
 | `gke-nodos` | `logging.logWriter`, `monitoring.metricWriter`, `artifactregistry.reader` | El proyecto | Logs, métricas y bajar las imágenes sin pull secrets |
 
 **El plan de los PR corre sin lock** (`-lock=false`): la cuenta de plan no puede escribir nada, ni el lock. Si alguien aplica mientras corre, ese plan queda viejo y el siguiente lo muestra. El plan de un push a `main`, que después aplica, sí toma el lock.
@@ -121,9 +127,10 @@ Hace falta que la de BC-111 ya esté en `main`: el Pipeline 4 borra los permisos
 
 1. **Owner, desde `pilar3/bootstrap/`:** el `plan` tiene que mostrar 4 imports (`gke-nodos` y sus tres roles), la cuenta `chimera-ci-plan` con sus permisos, el binding de `ci-github` reemplazado (de todo el repo a `refs/heads/main`), los `serviceAccountUser` sobre `gke-nodos` y `minero-cpu`, el bucket de `storage.admin` a `objectAdmin`, y que se borran `projectIamAdmin`, `serviceAccountAdmin`, `serviceAccountUser` y `secretmanager.admin` del proyecto. Después, `tofu apply`.
 2. `gh variable set GCP_CUENTA_PLAN --body "$(tofu output -raw GCP_CUENTA_PLAN)"`.
-3. **Merge a `main` enseguida:** el Pipeline 1 olvida `gke-nodos` (`removed`). Hasta ese merge, un push a `main` que toque `infra/` fallaría, porque el código viejo todavía maneja la cuenta.
-4. Las protecciones de GitHub de arriba (después de que `ci.yml` llame al gitleaks reusable, BC-112: el nombre del check cambia).
-5. **Pruebas:**
+3. **Owner: sacarle al bucket los bindings legacy de `projectViewer`** (el comando está en «Base de GCP»). GCS los crea con el bucket y le dan a todo viewer del proyecto lectura de todos los states: sin esto, la condición de la cuenta de plan no sirve, porque es viewer. Lo encontró el PR de prueba (#126).
+4. **Merge a `main` enseguida:** el Pipeline 1 olvida `gke-nodos` (`removed`). Hasta ese merge, un push a `main` que toque `infra/` fallaría, porque el código viejo todavía maneja la cuenta.
+5. Las protecciones de GitHub de arriba (después de que `ci.yml` llame al gitleaks reusable, BC-112: el nombre del check cambia).
+6. **Pruebas:**
    - un PR de prueba que toque `infra/` y `vms/`: el plan anda y se comenta; un paso temporal que escriba en GCP (por ejemplo, `gcloud compute addresses create prueba-plan --region us-central1`) falla por permisos;
    - *Run workflow* de «Preparar prueba» desde otra rama: GitHub lo rechaza por el environment;
    - un `git push` directo a `main`: GitHub lo rechaza;

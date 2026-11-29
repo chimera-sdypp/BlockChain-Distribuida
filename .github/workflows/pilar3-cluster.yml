@@ -88,14 +88,14 @@ jobs:
           fallo=0
           esperar_403() {
             local que=$1; shift
-            # timeout: un tofu apply sin permisos se quedó reintentando 10 min en la primera corrida.
-            local rc; salida=$(timeout 180 "$@" 2>&1) && rc=0 || rc=$?   # sin el ||, bash -e corta acá
+            # timeout -k: tofu ignora el SIGTERM (cierra ordenado) y sin permisos se queda colgado; a los 10 s lo mata.
+            local rc; salida=$(timeout -k 10 120 "$@" 2>&1) && rc=0 || rc=$?   # sin el ||, bash -e corta acá
             if [ $rc -eq 0 ]; then
               echo "::error::$que: anduvo, y la cuenta de plan no tendría que poder"; fallo=1
             elif grep -qiE '403|denied|permission|forbidden' <<<"$salida"; then
               echo "OK · $que: rechazado por permisos"; grep -iE '403|denied|permission|forbidden' <<<"$salida" | head -2
             else
-              echo "::error::$que: falló, pero no por permisos (código $rc; 124 = timeout)"; echo "$salida" | tail -15; fallo=1
+              echo "::error::$que: falló, pero no por permisos (código $rc; 124 o 137 = timeout)"; echo "$salida" | tail -15; fallo=1
             fi
           }
           echo prueba > prueba-bc110.txt

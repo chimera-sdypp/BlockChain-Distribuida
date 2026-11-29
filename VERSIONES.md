@@ -1,8 +1,18 @@
 # Versiones
 
-Versión actual: **0.10.3** (29/11/2026)
+Versión actual: **0.10.4** (29/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.10.4 — 29/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **Informe con las correcciones de la devolución** (BC-113): `informe/informe-tpi-cerberus.pdf`, 36 páginas.
+  - Pruebas de carga repetidas con la v0.10 (sección 7) y checklist de ambiente productivo (sección 6).
+  - Génesis vacío, alta repetida y rangos ajenos (5.3 y 5.7), y contrato v4 y clave del escalador (5.8).
+  - Paneles de Grafana (8), y permisos de la nube y gitleaks con checksum (9).
+  - Los enlaces a los tres videos, en lugar del pendiente de «Limitaciones».
 
 ## 0.10.3 — 29/11/2026
 

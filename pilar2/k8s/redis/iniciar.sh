@@ -1,5 +1,8 @@
 #!/bin/sh
 # Arma redis.conf y sentinel.conf antes de arrancar el pod.
+# Redis y Sentinel atienden sólo por TLS (BC-124), con el certificado del Secret redis-tls montado en /tls:
+# los mismos puertos (6379 y 26379), sin puerto en texto plano. Las réplicas y los Sentinel también se hablan
+# por TLS (tls-replication). Los clientes no necesitan certificado propio: se autentican con REDIS_CLAVE.
 # El primario es el que diga Sentinel (nunca yo si me acabo de caer). Si ningún Sentinel contesta
 # (primer arranque), es redis-0.
 set -eu
@@ -8,7 +11,7 @@ dominio="redis-headless.${POD_NAMESPACE}.svc.cluster.local"
 yo="${POD_NAME}.${dominio}"
 
 preguntar() {
-  r=$(timeout 5 redis-cli -h redis -p 26379 sentinel get-master-addr-by-name mymaster 2>/dev/null | head -1 || true)
+  r=$(timeout 5 redis-cli --tls --cacert /tls/ca.crt -h redis -p 26379 sentinel get-master-addr-by-name mymaster 2>/dev/null | head -1 || true)
   case "$r" in ""|*ERR*|*NOAUTH*) r="" ;; esac
   echo "$r"
 }
@@ -34,7 +37,13 @@ fi
 echo "Yo: $yo; primario: $primario"
 
 cat > /config/redis.conf <<EOF
-port 6379
+port 0
+tls-port 6379
+tls-cert-file /tls/tls.crt
+tls-key-file /tls/tls.key
+tls-ca-cert-file /tls/ca.crt
+tls-auth-clients no
+tls-replication yes
 dir /data
 appendonly yes
 appendfsync everysec
@@ -51,7 +60,13 @@ fi
 
 # Sentinel reescribe este archivo, por eso va en un volumen propio y se arma de nuevo en cada arranque.
 cat > /config/sentinel.conf <<EOF
-port 26379
+port 0
+tls-port 26379
+tls-cert-file /tls/tls.crt
+tls-key-file /tls/tls.key
+tls-ca-cert-file /tls/ca.crt
+tls-auth-clients no
+tls-replication yes
 dir /tmp
 requirepass ${REDIS_CLAVE}
 sentinel resolve-hostnames yes

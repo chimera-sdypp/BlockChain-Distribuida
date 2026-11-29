@@ -35,6 +35,7 @@ spec:
           env:
             - { name: HOME, value: /tmp }
             - { name: REDIS_SENTINELS, value: "redis:26379" }
+            - { name: TLS_CA, value: /ca/ca.crt }    # Redis y RabbitMQ por TLS (BC-124/125)
             - { name: VMS_ACTIVAS, value: "0" }          # 1 cuando exista el módulo de BC-35
             - { name: BACKEND_URL, value: "http://backend:8080" }   # manda las altas delegadas de las VMs (BC-79)
             - { name: VMS_MAXIMO, value: "3" }
@@ -49,6 +50,7 @@ spec:
           volumeMounts:
             - { name: logs, mountPath: /app/logs }
             - { name: tmp, mountPath: /tmp }
+            - { name: ca, mountPath: /ca, readOnly: true }
           resources:
             requests: { cpu: 20m, memory: 64Mi }
             limits: { memory: 256Mi }
@@ -70,6 +72,8 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: ca              # sólo el certificado de la CA interna, no su clave
+          secret: { secretName: ca-interna, items: [{ key: ca.crt, path: ca.crt }] }
 ---
 # Prende el escalador si se apilan rangos o transacciones, y lo deja prendido mientras queden mineros
 # CPU vivos (sus VMs): si no, KEDA lo apagaría antes de que las borre. Con nada de eso, a los

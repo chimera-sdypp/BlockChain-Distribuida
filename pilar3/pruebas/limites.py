@@ -38,9 +38,10 @@ def redis(*argumentos):
     def k(*a):
         return subprocess.run(["kubectl", "-n", "blockchain", "exec", "redis-0", *a], check=True,
                               capture_output=True, text=True).stdout.strip()
-    primario = k("-c", "sentinel", "--", "redis-cli", "-p", "26379", "sentinel", "get-master-addr-by-name",
+    cli = ("redis-cli", "--tls", "--cacert", "/tls/ca.crt")  # Redis sólo atiende por TLS (BC-124)
+    primario = k("-c", "sentinel", "--", *cli, "-p", "26379", "sentinel", "get-master-addr-by-name",
                  "mymaster").splitlines()[0]
-    return k("-c", "redis", "--", "redis-cli", "-h", primario, *argumentos)
+    return k("-c", "redis", "--", *cli, "-h", primario, *argumentos)
 
 
 def crudo(backend, ruta, cuerpo):

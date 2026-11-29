@@ -88,8 +88,9 @@ def primario_redis(salvo=None):
             if pod == salvo:
                 continue
             try:
-                host = kubectl("exec", pod, "-c", "sentinel", "--", "redis-cli", "-p", "26379",
-                               "sentinel", "get-master-addr-by-name", "mymaster", timeout=15).split()[0]
+                host = kubectl("exec", pod, "-c", "sentinel", "--", "redis-cli", "--tls", "--cacert", "/tls/ca.crt",
+                               "-p", "26379", "sentinel", "get-master-addr-by-name", "mymaster",
+                               timeout=15).split()[0]
                 return host.split(".")[0]  # redis-N.redis-headless… → redis-N
             except (AssertionError, IndexError, subprocess.TimeoutExpired):
                 continue

@@ -145,20 +145,23 @@ spec:
             - { name: tmp, mountPath: /tmp }
             - { name: tls, mountPath: /tls, readOnly: true }
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
+            # Lo que usa de verdad: con TLS, ~200m quieto y ~400m con carga. Pedir menos dejaba al autoscaler
+            # juntar los tres en un nodo de 2 vCPU, que se saturaba y las sondas de abajo los mataban.
+            requests: { cpu: 250m, memory: 256Mi }
             limits: { memory: 1Gi }
+          # El CLI arranca su propia VM de Erlang y entra por la distribución con TLS: con la CPU ocupada tarda.
           readinessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
             initialDelaySeconds: 10
             periodSeconds: 10
-            timeoutSeconds: 10
+            timeoutSeconds: 20
           livenessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "ping"]
             initialDelaySeconds: 60
             periodSeconds: 30
-            timeoutSeconds: 15
+            timeoutSeconds: 30
       volumes:
         - name: config
           configMap:

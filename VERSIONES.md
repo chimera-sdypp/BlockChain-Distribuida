@@ -1,14 +1,21 @@
 # Versiones
 
-Versión actual: **0.9.1** (28/11/2026)
+Versión actual: **0.9.2** (29/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.9.2 — 29/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **Gateway sólo por HTTPS en GKE** (#116, BC-105): el LoadBalancer deja de publicar el 8081 por HTTP. Las VMs minero-cpu toman `https://gateway-chimera.duckdns.org` (el Pipeline 4 se puede correr a mano para volver a aplicar la plantilla).
+- **Pipelines**: el Pipeline 2 corre cuando cambian las NetworkPolicies (antes había que aplicarlas a mano), y un certificado de prueba en el Secret `gateway-tls` ya no frena el pedido del real.
 
 ## 0.9.1 — 28/11/2026
 
 No cambia la cadena ni la billetera.
 
-- **Gateway por HTTPS** (#114, BC-105): en GKE los mineros entran por `https://gateway-chimera.duckdns.org` (443), con un certificado de Let's Encrypt que pide por DNS-01 en DuckDNS el workflow «Pilar 3 · Certificado del gateway» (Secret `gateway-tls`). Mientras los mineros cambian de URL se sigue publicando el 8081 por HTTP; se saca en la versión siguiente.
+- **Gateway por HTTPS** (#114, BC-105): en GKE los mineros entran por `https://gateway-chimera.duckdns.org` (443), con un certificado de Let's Encrypt que pide por DNS-01 en DuckDNS el workflow «Pilar 3 · Certificado del gateway» (Secret `gateway-tls`). Mientras los mineros cambiaban de URL se siguió publicando el 8081 por HTTP.
 
 ## 0.9.0 — 28/11/2026
 

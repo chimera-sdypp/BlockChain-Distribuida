@@ -73,7 +73,9 @@ jobs:
           if [ -n "$actual" ]; then
             echo "Ahora: $(openssl x509 -noout -subject -issuer -enddate <<< "$actual" | tr '\n' ' ')"
           fi
+          # Uno de prueba (staging) en el Secret no sirve: se reemplaza aunque no venza.
           if [ "$FORZAR" != true ] && [ "$PRUEBA" != true ] && [ -n "$actual" ] \
+              && ! openssl x509 -noout -issuer <<< "$actual" | grep -q STAGING \
               && openssl x509 -noout -checkend $((30 * 86400)) <<< "$actual" > /dev/null; then
             echo "Vence en más de 30 días: no se pide otro."
             echo "pedir=0" >> "$GITHUB_OUTPUT"

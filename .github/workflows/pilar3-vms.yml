@@ -22,6 +22,8 @@ on:
       - "pilar2/comun/**"
       - "pilar2/Dockerfile"
       - ".github/workflows/pilar3-vms.yml"
+  # A mano: para volver a aplicar la plantilla cuando cambia una variable (p. ej. GATEWAY_URL).
+  workflow_dispatch:
 
 permissions:
   contents: read

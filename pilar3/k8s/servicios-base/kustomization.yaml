@@ -12,6 +12,7 @@ resources:
   - ../../../pilar2/k8s/rabbitmq.yaml
   - ../../../pilar2/k8s/redis.yaml
   - ../../../pilar2/k8s/network-policies.yaml
+  - ../../../pilar2/k8s/tls.yaml
 
 configMapGenerator:
   - name: rabbitmq-config
@@ -20,6 +21,7 @@ configMapGenerator:
       - ../../../pilar2/k8s/rabbitmq/enabled_plugins
       - ../../../pilar2/k8s/rabbitmq/colas.json
       - ../../../pilar2/k8s/rabbitmq/iniciar.sh
+      - ../../../pilar2/k8s/rabbitmq/inter_node_tls.config
   - name: redis-config
     files:
       - ../../../pilar2/k8s/redis/iniciar.sh

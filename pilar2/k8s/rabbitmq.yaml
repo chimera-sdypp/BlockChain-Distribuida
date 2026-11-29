@@ -1,4 +1,6 @@
 # RabbitMQ: 3 nodos en cluster, cada uno con su volumen. Sólo se llega desde adentro del cluster.
+# AMQP sólo por TLS en el 5671 y el tráfico entre nodos (25672) también por TLS (BC-125): el certificado es el
+# Secret rabbitmq-tls (tls.yaml).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -36,20 +38,20 @@ spec:
   selector:
     app: rabbitmq
   ports:
-    - { name: amqp, port: 5672 }
+    - { name: amqps, port: 5671 }
     - { name: epmd, port: 4369 }
     - { name: cluster, port: 25672 }
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: rabbitmq            # el que usan los servicios: RABBIT_HOST=rabbitmq
+  name: rabbitmq            # el que usan los servicios: RABBIT_HOST=rabbitmq, RABBIT_PUERTO=5671
 spec:
   type: ClusterIP
   selector:
     app: rabbitmq
   ports:
-    - { name: amqp, port: 5672 }
+    - { name: amqps, port: 5671 }
     - { name: management, port: 15672 }
     - { name: prometheus, port: 15692 }
 ---
@@ -124,8 +126,13 @@ spec:
               value: "true"
             - name: RABBITMQ_NODENAME
               value: rabbit@$(POD_NAME).rabbitmq-headless.$(POD_NAMESPACE).svc.cluster.local
+            # Distribución de Erlang por TLS (inter_node_tls.config): el nodo y las herramientas de línea de comandos.
+            - name: RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS
+              value: "-proto_dist inet_tls -ssl_dist_optfile /etc/rabbitmq/inter_node_tls.config"
+            - name: RABBITMQ_CTL_ERL_ARGS
+              value: "-proto_dist inet_tls -ssl_dist_optfile /etc/rabbitmq/inter_node_tls.config"
           ports:
-            - { name: amqp, containerPort: 5672 }
+            - { name: amqps, containerPort: 5671 }
             - { name: management, containerPort: 15672 }
             - { name: prometheus, containerPort: 15692 }
             - { name: epmd, containerPort: 4369 }
@@ -136,6 +143,7 @@ spec:
             - { name: definiciones, mountPath: /definiciones }
             - { name: logs, mountPath: /var/log/rabbitmq }
             - { name: tmp, mountPath: /tmp }
+            - { name: tls, mountPath: /tls, readOnly: true }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { memory: 1Gi }
@@ -161,6 +169,8 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: tls             # 0440 + fsGroup: el usuario rabbitmq lee la clave
+          secret: { secretName: rabbitmq-tls, defaultMode: 0440 }
   volumeClaimTemplates:
     - metadata:
         name: datos

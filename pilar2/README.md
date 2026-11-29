@@ -47,6 +47,10 @@ kubectl -n blockchain create secret generic blockchain-secretos --from-literal=R
   --from-literal=RABBIT_CLAVE="$(openssl rand -hex 16)" --from-literal=RABBIT_COOKIE="$(openssl rand -hex 32)" \
   --from-literal=REDIS_CLAVE="$(openssl rand -hex 16)"
 k8s/imagenes.sh                      # construye las imágenes y las importa en k3s (containerd)
+# cert-manager: hace la CA interna y los certificados de Redis y RabbitMQ (TLS entre servicios, k8s/tls.yaml)
+helm repo add jetstack https://charts.jetstack.io
+helm install cert-manager jetstack/cert-manager --version v1.21.3 -n cert-manager --create-namespace \
+  --set crds.enabled=true --wait
 kubectl apply -k k8s                 # RabbitMQ, Redis, backend, frontend, nct, trp, gateway e Ingress
 kubectl apply -k k8s/limites         # BC-94: tope de cuerpo y de ritmo para los POST de /api (Traefik)
 # Monitoreo (ver «Observabilidad»): la contraseña de Grafana va en un Secret, nunca en el repo
@@ -133,7 +137,9 @@ Se ven en Grafana (Alerting) o en Alertmanager (`port-forward svc/monitoreo-aler
 
 RabbitMQ y Redis, 3 pods cada uno, en el namespace `blockchain`. Sólo tienen Services internos (ClusterIP).
 
-Los servicios usan `RABBIT_HOST=rabbitmq` y `REDIS_SENTINELS=redis:26379`, más las claves del Secret.
+Los servicios usan `RABBIT_HOST=rabbitmq`, `RABBIT_PUERTO=5671` y `REDIS_SENTINELS=redis:26379`, más las claves del Secret.
+
+**TLS entre servicios** (`k8s/tls.yaml`): Redis, Sentinel y RabbitMQ atienden sólo por TLS, con certificados de una CA propia que hace y renueva cert-manager. Los servicios montan sólo el `ca.crt` de esa CA y lo indican en `TLS_CA`; sin esa variable (los tests locales, el CI) se conectan en texto plano. A mano: `redis-cli --tls --cacert /tls/ca.crt` dentro de los pods de Redis. Pasar un cluster que ya corría sin TLS: aplicar y borrar a la vez todos los pods de Redis y de RabbitMQ (`kubectl -n blockchain delete pod -l 'app in (redis,rabbitmq)'`), porque un nodo con TLS y uno sin TLS no se hablan; antes, que el primario de Redis sea `redis-0`, que es el que toma un arranque en limpio.
 
 ### RabbitMQ
 

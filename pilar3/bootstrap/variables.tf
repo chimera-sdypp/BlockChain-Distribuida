@@ -15,9 +15,10 @@ variable "repositorio" {
   default     = "chimera-sdypp/BlockChain-Distribuida"
 }
 
-# Lo que hace la cuenta «ci» en los 4 pipelines: crear la red, el cluster y las VMs (1 y 4),
-# las cuentas de servicio de los nodos, del escalador y de las VMs con sus permisos (1 y 4),
-# desplegar en GKE (2 y 3) y subir imágenes (3 y 4). El state lo escribe por el permiso del bucket.
+# Lo que hace la cuenta «ci» en los pipelines desde main: crear la red, el firewall, el cluster y la plantilla
+# de las VMs (1 y 4), desplegar en GKE (2 y 3) y subir imágenes (3 y 4). El state lo escribe por el permiso del
+# bucket. No crea cuentas ni da roles en el proyecto (BC-110): eso está en este módulo, que aplica el Owner.
+# Usar las cuentas nodos y minero-cpu se le da sobre cada cuenta, no en el proyecto.
 variable "roles_ci" {
   description = "Roles de la cuenta de servicio de los pipelines"
   type        = list(string)
@@ -26,10 +27,6 @@ variable "roles_ci" {
     "roles/compute.securityAdmin",
     "roles/compute.instanceAdmin.v1",
     "roles/container.admin",
-    "roles/iam.serviceAccountAdmin",
-    "roles/iam.serviceAccountUser",
-    "roles/resourcemanager.projectIamAdmin",
     "roles/artifactregistry.writer",
-    "roles/secretmanager.admin",
   ]
 }

@@ -74,10 +74,51 @@ resource "google_service_account" "ci" {
   display_name = "Pipelines de GitHub Actions"
 }
 
+# La cuenta de apply sólo para tokens de main (push a main, o un dispatch o el environment produccion
+# desde main). Un PR llega con refs/pull/N/merge y no la obtiene: usa la de plan (BC-110).
 resource "google_service_account_iam_member" "ci_desde_github" {
   service_account_id = google_service_account.ci.name
   role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.ref/refs/heads/main"
+}
+
+# ---------------------------------------------------------------- Cuenta de plan (BC-110)
+# La de los PR: cualquier rama del repo la obtiene, así que sólo puede leer. Corre código de la rama,
+# así que todo lo que lea un PR lo puede filtrar: por eso no lee los states de bootstrap ni de
+# vms-instancias, ni Secret Manager, y no escribe nada (ni el lock: el plan de los PR va con -lock=false).
+resource "google_service_account" "plan" {
+  account_id   = "chimera-ci-plan"
+  display_name = "Plan de los PR (sólo lectura)"
+}
+
+resource "google_service_account_iam_member" "plan_desde_github" {
+  service_account_id = google_service_account.plan.name
+  role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.repositorio}"
+}
+
+# viewer para leer la red, el cluster, las plantillas y las cuentas; securityReviewer para leer las
+# políticas IAM que manejan infra/ y vms/ (el binding de Workload Identity del escalador).
+resource "google_project_iam_member" "plan" {
+  for_each = toset(["roles/viewer", "roles/iam.securityReviewer"])
+  project  = var.proyecto
+  role     = each.value
+  member   = google_service_account.plan.member
+}
+
+resource "google_storage_bucket_iam_member" "plan_tfstate" {
+  bucket = data.google_storage_bucket.tfstate.name
+  role   = "roles/storage.objectViewer"
+  member = google_service_account.plan.member
+  condition {
+    title       = "solo-infra-y-vms"
+    description = "Los states de infra/ y vms/ (no los de bootstrap ni vms-instancias)"
+    expression  = <<-CEL
+      resource.name == "projects/_/buckets/${data.google_storage_bucket.tfstate.name}" ||
+      resource.name.startsWith("projects/_/buckets/${data.google_storage_bucket.tfstate.name}/objects/infra/") ||
+      resource.name.startsWith("projects/_/buckets/${data.google_storage_bucket.tfstate.name}/objects/vms/")
+    CEL
+  }
 }
 
 resource "google_project_iam_member" "ci" {
@@ -92,11 +133,30 @@ data "google_storage_bucket" "tfstate" {
   name = "${var.proyecto}-tfstate"
 }
 
-# Admin sólo de este bucket: además del state, vms/ le da al escalador permiso sobre él (leer y cambiar su IAM).
+# Leer y escribir los states (y el lock). No puede cambiar el IAM del bucket: los permisos del escalador
+# sobre él los da este módulo (BC-110).
 resource "google_storage_bucket_iam_member" "ci_tfstate" {
   bucket = data.google_storage_bucket.tfstate.name
-  role   = "roles/storage.admin"
+  role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.ci.email}"
+}
+
+# ---------------------------------------------------------------- Cuenta de los nodos de GKE (BC-110)
+# Logs, métricas y bajar imágenes del Artifact Registry. infra/ se la pone a los nodegroups.
+resource "google_service_account" "nodos" {
+  account_id   = "gke-nodos"
+  display_name = "Nodos de GKE"
+}
+
+resource "google_project_iam_member" "nodos" {
+  for_each = toset([
+    "roles/logging.logWriter",
+    "roles/monitoring.metricWriter",
+    "roles/artifactregistry.reader",
+  ])
+  project = var.proyecto
+  role    = each.value
+  member  = google_service_account.nodos.member
 }
 
 # ---------------------------------------------------------------- Cuentas del escalador y de las VMs (BC-111)
@@ -128,6 +188,15 @@ resource "google_service_account_iam_member" "escalador_usa_minero" {
   service_account_id = google_service_account.minero.name
   role               = "roles/iam.serviceAccountUser"
   member             = google_service_account.escalador.member
+}
+
+# La cuenta de los pipelines les pone nodos a los nodegroups (infra/) y minero-cpu a la plantilla (vms/):
+# puede usar esas dos cuentas y ninguna otra.
+resource "google_service_account_iam_member" "ci_usa" {
+  for_each           = { nodos = google_service_account.nodos.name, minero = google_service_account.minero.name }
+  service_account_id = each.value
+  role               = "roles/iam.serviceAccountUser"
+  member             = google_service_account.ci.member
 }
 
 # infra/ maneja el binding de Workload Identity del escalador: la cuenta de los pipelines administra

@@ -13,6 +13,11 @@ output "GCP_CUENTA_CI" {
   value = google_service_account.ci.email
 }
 
+# La de los PR (BC-110): sólo lectura.
+output "GCP_CUENTA_PLAN" {
+  value = google_service_account.plan.email
+}
+
 output "GCP_REGISTRO" {
   value = "${var.region}-docker.pkg.dev/${var.proyecto}/${google_artifact_registry_repository.imagenes.repository_id}"
 }

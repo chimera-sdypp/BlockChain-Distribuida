@@ -1,8 +1,14 @@
 # Versiones
 
-Versión actual: **0.10.0** (29/11/2026)
+Versión actual: **0.10.1** (29/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.10.1 — 29/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **RabbitMQ con TLS bajo carga** (#120): pide la CPU que usa de verdad (250m; con TLS, ~200m quieto y ~400m con un bulk) y las sondas esperan más (20 y 30 s). Con 100m el autoscaler dejaba los tres en un solo nodo de infra, que se saturaba en un bulk de 10.000 y las sondas mataban 2 de 3 nodos (503 en la API). Ahora el pool de infra usa sus 2 nodos (spot).
 
 ## 0.10.0 — 29/11/2026
 

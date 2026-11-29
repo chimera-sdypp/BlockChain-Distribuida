@@ -36,6 +36,10 @@ spec:
     spec:
       serviceAccountName: backend
       automountServiceAccountToken: false
+      # Un lote de 1000 tarda hasta ~35 s (cada tx se publica con confirmación). Cuando el HPA baja réplicas,
+      # el pod tiene que terminar los lotes que ya aceptó: si lo matan a la mitad, quedan tx sin encolar y el
+      # NCT rechaza por «nonce salteado» todo lo que la cuenta manda después.
+      terminationGracePeriodSeconds: 90
       securityContext:
         seccompProfile: { type: RuntimeDefault }
       topologySpreadConstraints:
@@ -55,6 +59,7 @@ spec:
             - { name: RABBIT_PUERTO, value: "5671" }
             - { name: REDIS_SENTINELS, value: "redis:26379" }
             - { name: TLS_CA, value: /ca/ca.crt }    # Redis y RabbitMQ por TLS (BC-124/125)
+            - { name: REDIS_TIMEOUT, value: "15" }   # con varios lotes de 1000 a la vez, 5 s no alcanzaban
             - { name: ORGANIZADOR_CLAVE, value: "e3d316b540c0cb8b0ed8336394d485d3154a8e569e8a3fa29deb71fc371a7117" }   # el mismo que el NCT: firma las cargas
             - name: RABBIT_USUARIO
               valueFrom: { secretKeyRef: { name: blockchain-secretos, key: RABBIT_USUARIO } }
@@ -66,6 +71,11 @@ spec:
             - { name: logs, mountPath: /app/logs }
             - { name: tmp, mountPath: /tmp }
             - { name: ca, mountPath: /ca, readOnly: true }
+          # Antes de que uvicorn deje de aceptar pedidos, el pod sale de los Endpoints: así no le llegan lotes
+          # nuevos mientras termina los que tiene.
+          lifecycle:
+            preStop:
+              sleep: { seconds: 10 }
           resources:
             requests: { cpu: 50m, memory: 96Mi }
             limits: { memory: 256Mi }

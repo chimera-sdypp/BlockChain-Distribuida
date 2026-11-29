@@ -8,7 +8,7 @@ Versión actual: **0.9.1** (28/11/2026)
 
 No cambia la cadena ni la billetera.
 
-- **Gateway por HTTPS** (#114, BC-105): en GKE los mineros entran por `https://gateway-chimera.duckdns.org` (443), con un certificado de Let's Encrypt que pide por DNS-01 en DuckDNS el workflow «Pilar 3 · Certificado del gateway» (Secret `gateway-tls`). Mientras los mineros cambian de URL se sigue publicando el 8081 por HTTP; se saca en la versión siguiente.
+- **Gateway por HTTPS** (#114, BC-105): en GKE los mineros entran por `https://gateway-chimera.duckdns.org` (443), con un certificado de Let's Encrypt que pide por DNS-01 en DuckDNS el workflow «Pilar 3 · Certificado del gateway» (Secret `gateway-tls`). Mientras los mineros cambiaban de URL se siguió publicando el 8081 por HTTP.
 
 ## 0.9.0 — 28/11/2026
 

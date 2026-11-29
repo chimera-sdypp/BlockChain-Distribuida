@@ -1,8 +1,14 @@
 # Versiones
 
-Versión actual: **0.10.1** (29/11/2026)
+Versión actual: **0.10.2** (29/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.10.2 — 29/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **Lotes en paralelo sin perder transacciones** (BC-115): en un bulk con 3 lotes de 1000 a la vez, algunos lotes devolvían 503 y la cuenta quedaba con un hueco de nonce (el NCT rechazaba todo lo que venía después). El backend espera hasta 15 s a Redis (`REDIS_TIMEOUT`, antes 5 fijos), y cuando el HPA baja réplicas el pod sale del Service 10 s antes de cerrar y tiene 90 s para terminar los lotes que aceptó (antes 30, y un lote tarda hasta ~35 s). Redis pide 150m de CPU (antes 50m, al lado de RabbitMQ en el mismo nodo).
 
 ## 0.10.1 — 29/11/2026
 

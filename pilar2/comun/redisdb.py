@@ -16,8 +16,9 @@ def opciones_tls(config):
 
 def conectar(config):
     tls = opciones_tls(config)
+    espera = getattr(config, "redis_timeout", 5)
     opciones = dict(password=config.redis_clave or None, decode_responses=True,
-                    socket_timeout=5, socket_connect_timeout=5, **tls)
+                    socket_timeout=espera, socket_connect_timeout=5, **tls)
     if not config.redis_sentinels:
         return redis.Redis(host=config.redis_host, port=config.redis_puerto, **opciones)
     # Sentinel dice cuál es el primario; si cambia, el pool se reconecta solo al nuevo.

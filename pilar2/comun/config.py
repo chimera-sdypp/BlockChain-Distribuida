@@ -48,6 +48,7 @@ class Config:
     redis_clave: str
     redis_sentinels: list
     redis_master: str
+    redis_timeout: int
     tls_ca: str
 
 
@@ -68,6 +69,8 @@ def cargar(servicio):
         redis_clave=texto("REDIS_CLAVE"),
         redis_sentinels=direcciones("REDIS_SENTINELS"),
         redis_master=texto("REDIS_MASTER", "mymaster"),
+        # Segundos que se espera una respuesta de Redis antes de darlo por caído.
+        redis_timeout=entero("REDIS_TIMEOUT", 5),
         # BC-124/125: con la CA (archivo PEM), Redis, Sentinel y RabbitMQ van por TLS y se verifica su certificado.
         tls_ca=texto("TLS_CA"),
     )

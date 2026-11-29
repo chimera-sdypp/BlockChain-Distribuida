@@ -99,7 +99,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
             - { name: tls, mountPath: /tls, readOnly: true }
           resources:
-            requests: { cpu: 50m, memory: 64Mi }
+            requests: { cpu: 150m, memory: 64Mi }   # con 50m, junto a RabbitMQ en el mismo nodo, no respondía a tiempo
             limits: { memory: 1Gi }    # ~300k tx:* (bulks de 100.000) ocupan ~500 MB: con 512Mi lo mataba el OOM
           readinessProbe:
             exec:

@@ -57,6 +57,10 @@ Los scripts [`bulks/correr.py`](bulks/correr.py) y [`bulks/bulk.js`](bulks/bulk.
   - En `10.000` con `VUS=10` (`2` GPU): `0/3` completas por **`nonce salteado`** al intercalarse los 10 lotes (`49–67 s`) por encima de `ESPERA_NONCE=60 s` del NCT.
   - Con `--vus 1` (`2` GPU): **`10.000`** (`1/1`) confirmó en `106,5 s` (`93,9` tx/s) y **`100.000`** (`2/3`) en `1139,5 s` y `1481,9 s` (`1016` y `1024` bloques, envío y minado en paralelo). La 3.ª de `100.000` cayó (`46 %` fallidos / `503`) al alcanzar Redis su `limits.memory: 512Mi` (`OOMKilled`) tras ~`280k` transacciones acumuladas sin reiniciar la cadena.
 
+- **29/11 en GKE, v0.10** (contrato v4, 1.000 tx por bloque, 3 GPU, prefijo 6):
+  - Todo completo con un VU por cuenta: `10.000` a `93` tx/s y `100.000` a `90` tx/s. Con 1 VU, `66` y `79` tx/s.
+  - Comparación y causas en [ANALISIS.md](ANALISIS.md#repetición-con-la-v010-2911-bc-115).
+
 ## Prefijo de 1 a 8 caracteres (BC-39)
 
 [`prefijos.py`](prefijos.py) fija el prefijo del TrP (`PREFIJO_BASE=n`, `AJUSTAR_PREFIJO=0`), manda una transacción por bloque y toma de los logs del NCT el tiempo desde que publica la tarea hasta que confirma el bloque (si la tarea vuelve sin solución, desde la primera publicación). Al terminar deja el TrP como estaba.
@@ -134,6 +138,14 @@ Datos: [`fragmentos-gpu.csv`](resultados/fragmentos-gpu.csv) y su [log](resultad
 - **Con rangos grandes trabajan pocos mineros.** Con 50 % hay 2 rangos para 3 GPU: en los 5 bloques una quedó sin trabajo, se minó con dos tercios de la potencia (~19 s esperados) y, si el nonce cae lejos del principio de un rango, nadie ayuda a recorrerlo (55 y 51 s). Con 25 % hay 4 rangos y minan las tres, pero el cuarto queda para la primera que termina: si el nonce está ahí, se espera a que alguna recorra uno entero.
 - **Con rangos chicos sube la sobrecarga.** Con 1 %, cada rango dura ~1,7 s en una T4 y por bloque hubo hasta 111 préstamos: cada uno es un `GET /tasks/next` firmado, keep-alives y un resultado, y entre un rango y el siguiente la GPU no mina. Con rangos de 1,7 s, ese ida y vuelta pesa.
 - **El 10 % (el valor por defecto del TrP) fue el mejor:** más rangos que mineros, así que nadie queda parado, y cada uno dura lo suficiente (~17 s) como para que pedirlo no pese. Su media (9,2 s) está cerca de lo que tarda sólo minar (~13 s): por debajo, por el ruido de 5 bloques.
+
+**29/11, repetición con la v0.10** (contrato v4, mismas condiciones, RTX 4060 y 2 T4, `--salida resultados/fragmentos-3gpu-v010.csv`):
+
+| % | 1 | 5 | 10 | 25 | 50 |
+|---|---|---|---|---|---|
+| Media (s) | 27,3 | 11,5 | 19,0 | 21,4 | 22,9 |
+
+El 1 % vuelve a quedar claramente peor. Entre el 5 % y el 50 %, las diferencias no superan el ruido de 5 bloques (ver [ANALISIS.md](ANALISIS.md#repetición-con-la-v010-2911-bc-115)). Datos: [`fragmentos-3gpu-v010.csv`](resultados/fragmentos-3gpu-v010.csv) y su [log](resultados/fragmentos-3gpu-v010.log).
 - **El trabajo desperdiciado es poco en todos los %:** `prestados_hasta_ganar` coincide con `prestados` en 24 de 25 bloques (cuando llega el ganador casi no se presta nada más) y los rangos cortados a medio minar son 0 a 2 por bloque, uno por minero que estaba en otro rango. Lo que cambia con el % es cuánto se pierde en cada corte: con 50 % es un rango de 83 s.
 - **El ruido es grande:** el tiempo hasta encontrar el nonce es exponencial, así que con 5 bloques la dispersión es del orden de la media. La U se ve igual en la mediana (8,8 → 13,4 → 4,7 → 7,3 → 21,5 s), aunque el 5 % sale peor que el 25 %: con más bloques se ordenaría mejor.
 - **El rearmado del 1 %:** en el bloque 4 la primera tarea no tenía solución en las 2³⁸ (la probabilidad es ~1,8 %). Los mineros la recorrieron entera, el NCT la rearmó con otro timestamp y se encontró en el rango 10 de la segunda: 79,9 s y 111 préstamos. Sin ese bloque, la media del 1 % es 13,2 s.

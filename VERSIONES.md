@@ -1,8 +1,18 @@
 # Versiones
 
-Versión actual: **0.10.2** (29/11/2026)
+Versión actual: **0.10.3** (29/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.10.3 — 29/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **Un PR sólo puede hacer `plan`** (#124, BC-110). Hasta ahora, cualquier rama con un PR obtenía `ci-github`, que tenía `projectIamAdmin`: en la práctica, Owner.
+  - Los PR entran como `chimera-ci-plan`, que sólo lee: `viewer`, y en el bucket sólo los states de `infra/` y `vms/`. Su plan corre sin lock.
+  - `ci-github` sólo la obtiene un token de `main`, y ya no puede dar roles ni crear cuentas. Lo hace `bootstrap/`, que aplica el Owner.
+  - El environment `produccion` sólo se usa desde `main`, y a `main` sólo se llega por PR con los checks en verde.
+- **Pruebas de carga repetidas con la v0.10** (#125, BC-115): bulks con un VU por cuenta, prefijos 6 a 10 y fragmentación del 1 al 50 %, con gráficos y `ANALISIS.md` actualizados.
 
 ## 0.10.2 — 29/11/2026
 

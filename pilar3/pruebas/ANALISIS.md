@@ -7,6 +7,67 @@ Cruza los resultados de las pruebas del Pilar 3: bulks (BC-38), prefijo (BC-39),
 - Las GPU, fuera de GCP: la RTX 4060 del k3s de una PC del grupo y T4 de Colab.
 - Las CPU, en VMs `e2-highcpu-2` que crea el escalador.
 
+## Repetición con la v0.10 (29/11, BC-115)
+
+Bulks, prefijos y fragmentación se repitieron en GKE con la versión que se entrega:
+- **Contrato y bloques:** contrato v4 y 1.000 tx por bloque (BC-89).
+- **Servicios:** TLS entre servicios, y 2 nodos de infra y 2 de apps.
+- **Mineros:** 3 GPU (la RTX 4060 y 2 T4 de Colab, ~5,1 GH/s), con el escalador pausado.
+- **Prefijo y cuentas:** prefijo fijo de 6 (el piso del génesis) y las cuentas carga-1..3 del Secret `cuentas-prueba`.
+- **Datos:** `bulks/resultados-v010.csv`, `resultados/prefijos-3gpu-v010.csv` y `resultados/fragmentos-3gpu-v010.csv`.
+
+![Bulks: 17/11 contra 29/11](resultados/bulks.png)
+
+**Bulks (BC-38).**
+
+| Bulk | 17/11 (v2, 100 tx por bloque) | 29/11, un VU por cuenta | 29/11, 1 VU |
+|---|---|---|---|
+| 1 a 1.000 | 21 a 27 s (la ventana del NCT) | 8 a 24 s (la ventana) | — |
+| 10.000 | 94 tx/s (1 VU) | **93 tx/s** (3 de 3 completas, 106–110 s) | 66 tx/s (3 de 3, 146–154 s) |
+| 100.000 | 78 tx/s (2 corridas) | **90 tx/s** (1.107 s) | 79 tx/s (1.266 s) |
+
+- **Pasar de 100 a 1.000 tx por bloque no subió el techo.** Los bloques salieron con 42 a 53 tx de media, cada ~0,5 s: nunca se llenaron.
+  - Con un VU por cuenta, las 100.000 entraron a 181 tx/s y se confirmaron a 90 tx/s. El atraso está entre la cola y la caja, no en el minado.
+  - Lo más probable es que sea el NCT validando de a una transacción: firma, nonce y saldo, con `RABBIT_PREFETCH` = 1 y un ack por mensaje sobre TLS. No está medido por separado.
+- **Con 1 VU, el tope es el ingreso.** El backend publica cada transacción del lote con confirmación del quórum: 100.000 se mandaron a 90 tx/s y se confirmaron a 79 tx/s.
+- **El orden de los nonces es por cuenta.** En la realidad cada cuenta firma y manda sus transacciones en orden. El problema de BC-38 (10 VUs, 0 de 3 completas) era de la herramienta, que mandaba en paralelo lotes de una misma cuenta. Desde BC-115, `correr.py` arma los lotes por cuenta y le da a cada cuenta su VU (`reparto = por_cuenta`).
+- **El límite de ritmo de BC-94 no frenó nada.** Las pruebas mandaron como mucho 0,2 lotes/s, y Traefik deja 5/s con ráfagas de 20. Ningún lote volvió con 429.
+- **Prefijo fijo de 6.** Es un experimento controlado: mide el sistema, no la dificultad. En producción el ajuste apunta a `SEGUNDOS_POR_BLOQUE` = 60. Con bloques de 1.000, eso da ~16 tx/s, y 100.000 transacciones tardarían ~100 min.
+
+**Dos fallas encontradas y corregidas durante la repetición:**
+- **RabbitMQ (v0.10.1).** Con TLS usa ~0,2 cores quieto y ~0,4 con un bulk, y pedía 100m. El autoscaler dejaba los 3 pods en un solo nodo de infra, que se saturaba en el bulk de 10.000. Las sondas mataban 2 de los 3 nodos y la API daba 503. Ahora pide 250m y el pool de infra usa 2 nodos.
+- **Backend y Redis (v0.10.2).** Con 3 lotes de 1.000 a la vez, en el bulk de 100.000 fallaron 37 de 102 lotes y el NCT rechazó ~27.600 tx por `nonce salteado`. Fueron dos causas:
+  - El HPA del backend subió a 6 réplicas y, al bajar, mató pods con un lote a la mitad. Un lote tarda hasta ~35 s y el pod tenía 30 s para cerrar.
+  - Redis no respondió en 5 s 7 veces: las 3 réplicas estaban en el mismo nodo que 2 de RabbitMQ, pidiendo 50m de CPU.
+
+  Ahora el pod tiene 90 s para cerrar y `preStop` de 10 s, el backend espera 15 s a Redis (`REDIS_TIMEOUT`) y Redis pide 150m. Después, las 4 corridas por cuenta salieron completas, con 0 lotes fallidos.
+
+**Prefijos (BC-39).** Prefijos 6 a 10, 5 bloques cada uno, con 3 GPU:
+
+| Prefijo | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|
+| Media (s) | 1,7 | 1,7 | 2,2 | 20,4 | 158 |
+| 16^p / potencia (s) | 0,003 | 0,05 | 0,8 | 13,3 | 213 |
+
+- La curva es la misma: hasta el 8 manda el piso y desde el 9 la potencia.
+- **El piso subió de 0,93 a ~1,7 s.** Desde el 17/11 se agregaron TLS en Redis y RabbitMQ, la verificación del contrato v4 (raíz de estado, actas) y las réplicas de los nodos. No se midió cuánto aporta cada cosa.
+- Con prefijo 10 la dispersión es enorme (39 a 299 s), como corresponde a una exponencial con 5 muestras.
+
+**Fragmentación (BC-40).** Prefijo 9, `ESPACIO_NONCES` = 2^38 y 3 GPU, igual que el 18/11, con 5 bloques por porcentaje:
+
+| % | 1 | 5 | 10 | 25 | 50 |
+|---|---|---|---|---|---|
+| 18/11, media (s) | 26,5 | 11,5 | 9,2 | 15,0 | 27,7 |
+| 29/11, media (s) | 27,3 | 11,5 | 19,0 | 21,4 | 22,9 |
+| 29/11, rangos prestados | 30 | 4,6 | 4,4 | 3,2 | 2 |
+
+![Fragmentación](resultados/fragmentos.png)
+
+- **El 1 % es el único claramente peor, en las dos corridas.** Hacen falta ~30 préstamos por bloque y cada uno cuesta un viaje al gateway.
+- **Entre el 5 % y el 50 %, las diferencias caen dentro del ruido.** Minar con prefijo 9 lleva en promedio 13,3 s (16^9 / 5,1 GH/s). Con una exponencial y 5 bloques, el error de la media es de ~6 s. El 9,2 s del 18/11 al 10 % fue un buen día, y el 19,0 s del 29/11 está dentro de lo esperable.
+- **Con el 50 % hay 2 rangos para 3 GPU:** mina siempre uno menos. Con la potencia de 2, el bloque tarda ~20 s esperados, y medido dio 22,9 s.
+- Para elegir entre el 5 % y el 25 % harían falta muchos más bloques por punto. El 10 % sigue siendo razonable: deja más rangos que mineros sin la sobrecarga del 1 %.
+
 ## El modelo: cuánto tarda un bloque
 
 ![Comparativo de desempeño](resultados/desempeno.png)
@@ -63,7 +124,7 @@ El gráfico de la derecha muestra las transacciones confirmadas por segundo seg�
 - **Con la dificultad: exponencial,** ×16 por carácter. Por eso el ajuste (BC-60) sube o baja de a un carácter.
   - El criterio de la suma (BC-59) es el único que apunta al objetivo: 13,6 s medidos para 26,3 teóricos. El promedio, el máximo y el mínimo eligen 1 a 3 caracteres menos.
 - **Con la fragmentación: en U.** El óptimo está donde hay más rangos que mineros, pero cada rango dura bastante más que pedirlo.
-  - Con 3 GPU, ese óptimo es el 10 % (el valor por defecto): 9,2 s por bloque, contra 26,5 s con 1 % y 27,7 s con 50 %.
+  - Con 3 GPU, el 18/11 el mejor fue el 10 % (el valor por defecto): 9,2 s por bloque, contra 26,5 s con 1 % y 27,7 s con 50 %. Al repetirlo el 29/11, sólo el 1 % volvió a quedar claramente peor. Entre el 5 % y el 50 %, la diferencia no supera el ruido de 5 bloques.
   - Con más mineros, el óptimo se corre hacia rangos más chicos: hace falta que la cantidad de rangos (100 / %) supere a la de mineros.
 - **Con mineros que entran y salen: estable, pero con ~2 minutos de hueco.**
   - Al irse la GPU, el escalador tarda lo mismo en los 3 ciclos (128 a 138 s hasta el primer bloque CPU) y nunca pidió VMs de más.
@@ -98,6 +159,13 @@ El gráfico de la derecha muestra las transacciones confirmadas por segundo seg�
 
 1. **El tiempo de un bloque es un piso fijo del sistema más el minado:** t ≈ 0,93 s + 16^p / potencia. Las cinco pruebas lo confirman.
 2. **La red escala con la potencia de minado sólo cuando la dificultad es alta.** Con dificultad baja, el límite es el sistema, no los mineros.
-3. **El throughput de transacciones no depende de los mineros:** lo fija el piso por bloque y las 100 transacciones por bloque (~100 tx/s), igual que el ingreso, que confirma de a una. Para ir más rápido hay que cambiar el diseño, no sumar máquinas.
-4. **La fragmentación tiene un óptimo** cuando hay más rangos que mineros y cada rango dura mucho más que pedirlo. Con 3 GPU, el 10 % por defecto fue el mejor.
+3. **El throughput de transacciones no depende de los mineros:** ronda las 80 a 95 tx/s.
+   - El 17/11 lo fijaban el piso por bloque y las 100 transacciones por bloque.
+   - Con 1.000 por bloque (v0.10), los bloques no se llenan y el tope pasa a la validación de a una del NCT y al ingreso, que confirma de a una.
+   - Para ir más rápido hay que cambiar el diseño, no sumar máquinas.
+4. **La fragmentación tiene que dejar más rangos que mineros sin caer en rangos diminutos:**
+   - El 1 % es claramente peor.
+   - Con el 50 %, un minero queda sin trabajo.
+   - En el medio, con 5 bloques por punto no se distingue un óptimo.
+   - El 10 % por defecto queda en esa zona.
 5. **El sistema es elástico ante la caída de las GPU:** recupera el minado con CPU en ~2 minutos sin intervención y libera la VM cuando vuelven. El hueco se puede acortar, pero no eliminar mientras la VM se cree recién cuando hace falta.

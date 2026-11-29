@@ -5,6 +5,7 @@
 locals {
   email_escalador = "escalador@${var.proyecto}.iam.gserviceaccount.com"
   email_minero    = "minero-cpu@${var.proyecto}.iam.gserviceaccount.com"
+  email_nodos     = "gke-nodos@${var.proyecto}.iam.gserviceaccount.com"
 }
 
 import {
@@ -26,4 +27,16 @@ import {
 import {
   to = google_service_account_iam_member.escalador_usa_minero
   id = "projects/${var.proyecto}/serviceAccounts/${local.email_minero} roles/iam.serviceAccountUser serviceAccount:${local.email_escalador}"
+}
+
+# BC-110: la cuenta de los nodos, que manejaba infra/.
+import {
+  to = google_service_account.nodos
+  id = "projects/${var.proyecto}/serviceAccounts/${local.email_nodos}"
+}
+
+import {
+  for_each = toset(["roles/logging.logWriter", "roles/monitoring.metricWriter", "roles/artifactregistry.reader"])
+  to       = google_project_iam_member.nodos[each.value]
+  id       = "${var.proyecto} ${each.value} serviceAccount:${local.email_nodos}"
 }

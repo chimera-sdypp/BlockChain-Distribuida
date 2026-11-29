@@ -35,9 +35,12 @@ resource "google_container_cluster" "blockchain" {
   # Los nodegroups van aparte: se borra el pool por defecto apenas se crea el cluster.
   remove_default_node_pool = true
   initial_node_count       = 1
+  # La cuenta de los nodos también en el pool por defecto: sin esto usa la de Compute Engine por defecto,
+  # y ci-github sólo puede usar gke-nodos (BC-110). Sólo cuenta al crear el cluster (ignore_changes de abajo).
   node_config {
-    disk_type    = "pd-standard"
-    disk_size_gb = var.disco_gb
+    disk_type       = "pd-standard"
+    disk_size_gb    = var.disco_gb
+    service_account = data.google_service_account.nodos.email
   }
 
   # Los pods del escalador entran a GCP con la cuenta de servicio de abajo, sin claves.
@@ -76,21 +79,25 @@ resource "google_container_cluster" "blockchain" {
   }
 }
 
-# Cuenta de los nodos: logs, métricas y bajar imágenes del Artifact Registry.
-resource "google_service_account" "nodos" {
-  account_id   = "gke-nodos"
-  display_name = "Nodos de GKE"
+# Cuenta de los nodos: logs, métricas y bajar imágenes del Artifact Registry. La crea bootstrap/ con sus
+# roles (BC-110): este módulo no crea cuentas ni da roles en el proyecto.
+data "google_service_account" "nodos" {
+  account_id = "gke-nodos"
 }
 
-resource "google_project_iam_member" "nodos" {
-  for_each = toset([
-    "roles/logging.logWriter",
-    "roles/monitoring.metricWriter",
-    "roles/artifactregistry.reader",
-  ])
-  project = var.proyecto
-  role    = each.value
-  member  = "serviceAccount:${google_service_account.nodos.email}"
+# Antes las creaba este módulo: se olvidan del state sin borrarlas (ahora las maneja bootstrap/).
+removed {
+  from = google_service_account.nodos
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_project_iam_member.nodos
+  lifecycle {
+    destroy = false
+  }
 }
 
 locals {
@@ -117,7 +124,7 @@ resource "google_container_node_pool" "nodegroup" {
     spot            = var.spot
     disk_type       = "pd-standard"
     disk_size_gb    = var.disco_gb
-    service_account = google_service_account.nodos.email
+    service_account = data.google_service_account.nodos.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
     labels          = { nodegroup = each.key }
 

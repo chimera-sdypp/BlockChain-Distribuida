@@ -1,0 +1,33 @@
+Cuentas de las pruebas: carga-1, carga-2, carga-3 (de el Secret blockchain/cuentas-prueba)
+== TrP antes de la prueba: {'PREFIJO_BASE': '6', 'AJUSTAR_PREFIJO': '0', 'FRAGMENTO_PORCENTAJE': '10', 'ESPACIO_NONCES': '4294967296'}
+== 1 % con prefijo de 9: fijando en el TrP…
+   bloque 1:   20.05 s, 100 rangos, 24 prestados hasta ganar (ganó el rango 23), gpu-colab-1:9|gpu-colab-2:7|minero-gpu-0:8
+   bloque 2:   92.13 s, 100 rangos, 95 prestados hasta ganar (ganó el rango 98), gpu-colab-1:38|gpu-colab-2:30|minero-gpu-0:27
+   bloque 3:    9.52 s, 100 rangos, 13 prestados hasta ganar (ganó el rango 11), gpu-colab-1:5|gpu-colab-2:4|minero-gpu-0:4
+   bloque 4:   10.05 s, 100 rangos, 12 prestados hasta ganar (ganó el rango 11), gpu-colab-1:4|gpu-colab-2:4|minero-gpu-0:4
+   bloque 5:    4.55 s, 100 rangos, 6 prestados hasta ganar (ganó el rango 4), gpu-colab-1:2|gpu-colab-2:2|minero-gpu-0:2
+== 5 % con prefijo de 9: fijando en el TrP…
+   bloque 1:    2.39 s, 20 rangos, 2 prestados hasta ganar (ganó el rango 0), gpu-colab-1:1|gpu-colab-2:1
+   bloque 2:   31.57 s, 20 rangos, 9 prestados hasta ganar (ganó el rango 8), gpu-colab-1:3|gpu-colab-2:3|minero-gpu-0:3
+   bloque 3:   13.49 s, 20 rangos, 6 prestados hasta ganar (ganó el rango 3), gpu-colab-1:2|gpu-colab-2:2|minero-gpu-0:2
+   bloque 4:    3.13 s, 20 rangos, 3 prestados hasta ganar (ganó el rango 1), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+   bloque 5:    7.05 s, 20 rangos, 3 prestados hasta ganar (ganó el rango 0), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+== 10 % con prefijo de 9: fijando en el TrP…
+   bloque 1:   22.29 s, 10 rangos, 5 prestados hasta ganar (ganó el rango 2), gpu-colab-1:2|gpu-colab-2:1|minero-gpu-0:2
+   bloque 2:   19.20 s, 10 rangos, 4 prestados hasta ganar (ganó el rango 3), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:2
+   bloque 3:    6.88 s, 10 rangos, 3 prestados hasta ganar (ganó el rango 2), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+   bloque 4:   32.50 s, 10 rangos, 7 prestados hasta ganar (ganó el rango 6), gpu-colab-1:2|gpu-colab-2:2|minero-gpu-0:3
+   bloque 5:   14.14 s, 10 rangos, 3 prestados hasta ganar (ganó el rango 1), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+== 25 % con prefijo de 9: fijando en el TrP…
+   bloque 1:   16.41 s, 4 rangos, 3 prestados hasta ganar (ganó el rango 1), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+   bloque 2:   41.08 s, 4 rangos, 4 prestados hasta ganar (ganó el rango 1), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:2
+   bloque 3:   31.44 s, 4 rangos, 3 prestados hasta ganar (ganó el rango 0), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+   bloque 4:   14.38 s, 4 rangos, 3 prestados hasta ganar (ganó el rango 1), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+   bloque 5:    3.76 s, 4 rangos, 3 prestados hasta ganar (ganó el rango 2), gpu-colab-1:1|gpu-colab-2:1|minero-gpu-0:1
+== 50 % con prefijo de 9: fijando en el TrP…
+   bloque 1:   35.41 s, 2 rangos, 2 prestados hasta ganar (ganó el rango 0), gpu-colab-1:1|minero-gpu-0:1
+   bloque 2:   12.61 s, 2 rangos, 2 prestados hasta ganar (ganó el rango 1), gpu-colab-2:1|minero-gpu-0:1
+   bloque 3:    3.59 s, 2 rangos, 2 prestados hasta ganar (ganó el rango 1), gpu-colab-1:1|gpu-colab-2:1
+   bloque 4:   22.30 s, 2 rangos, 2 prestados hasta ganar (ganó el rango 0), gpu-colab-1:1|gpu-colab-2:1
+   bloque 5:   40.72 s, 2 rangos, 2 prestados hasta ganar (ganó el rango 0), gpu-colab-1:1|minero-gpu-0:1
+== devuelvo el TrP a {'PREFIJO_BASE': '6', 'AJUSTAR_PREFIJO': '0', 'FRAGMENTO_PORCENTAJE': '10', 'ESPACIO_NONCES': '4294967296'}

@@ -5,9 +5,9 @@
 
 | Gráfico | Lee | Escribe |
 |---|---|---|
-| bulks | bulks/resultados.csv (BC-38) | resultados/bulks.png |
+| bulks | bulks/resultados.csv (17/11) y bulks/resultados-v010.csv (29/11) (BC-38) | resultados/bulks.png |
 | prefijos | resultados/prefijos-{gpu,cpu}.csv (BC-39) | resultados/prefijos.png (grafico_prefijos.py) |
-| fragmentos | resultados/fragmentos-{gpu,cpu}.csv (BC-40) | resultados/fragmentos.png |
+| fragmentos | resultados/fragmentos-{gpu,cpu,3gpu-v010}.csv (BC-40) | resultados/fragmentos.png |
 | gpu | resultados/gpu-ciclos-{muestras,eventos,bloques}.csv (BC-41) | resultados/gpu-ciclos.png |
 | desempeno | prefijos-*, fragmentos-gpu y potencia.csv (BC-39, 40, 59) y bulks/resultados.csv (BC-38) | resultados/desempeno.png |
 
@@ -57,42 +57,63 @@ def guardar(fig, nombre):
     print(RESULTADOS / nombre)
 
 
+# La v0.10.2 (lotes que no se pierden al bajar réplicas del backend ni por esperar poco a Redis) llegó a GKE a esta
+# hora: las corridas por cuenta de antes son con la v0.10.1.
+V0102_DESDE = "2026-11-29T19:07"
+
+
+def series_bulks():
+    """Las corridas de BC-38 por versión: [(nombre, color, marcador, filas)] y las incompletas."""
+    viejas = leer(AQUI / "bulks" / "resultados.csv")
+    nuevas = leer(AQUI / "bulks" / "resultados-v010.csv")
+    un_lote = [f for f in nuevas if int(f["tamano"]) <= int(f["lote"])]   # un solo lote: da igual cuántos VUs
+    por_cuenta = [f for f in nuevas if int(f["tamano"]) > int(f["lote"]) and f["reparto"] == "por_cuenta"
+                  and int(f["vus"]) > 1 and f["inicio"] >= V0102_DESDE]
+    un_vu = [f for f in nuevas if int(f["tamano"]) > int(f["lote"]) and int(f["vus"]) == 1]
+    series = [
+        ("17/11 · contrato v2, 100 tx por bloque, 2 GPU", AZUL, "o", viejas),
+        ("29/11 · v0.10.2, 1.000 tx por bloque, 3 GPU, un VU por cuenta", VERDE, "s", un_lote + por_cuenta),
+        ("29/11 · v0.10, 1.000 tx por bloque, 3 GPU, 1 VU", VIOLETA, "^", un_vu),
+    ]
+    incompletas = [f for f in viejas + nuevas if f["completa"] != "si"]
+    return [(n, c, m, [f for f in filas if f["completa"] == "si"]) for n, c, m, filas in series], incompletas
+
+
 def bulks():
-    """BC-38: latencia HTTP por lote y tiempo hasta confirmar todo, contra el tamaño del bulk."""
-    filas = leer(AQUI / "bulks" / "resultados.csv")
-    completas = [f for f in filas if f["completa"] == "si"]
-    fig, (izq, der) = plt.subplots(1, 2, figsize=(13, 5.2), dpi=150)
+    """BC-38: latencia HTTP por lote y transacciones confirmadas por segundo, según el tamaño del bulk (17/11 y 29/11)."""
+    series, incompletas = series_bulks()
+    fig, (izq, der) = plt.subplots(1, 2, figsize=(13, 5.6), dpi=150)
     fig.patch.set_facecolor(FONDO)
 
-    por_tamano = defaultdict(list)
-    for f in completas:
-        por_tamano[int(f["tamano"])].append(f)
-    tamanos = sorted(por_tamano)
-    for campo, color, nombre in (("p50_ms", AZUL, "p50"), ("p95_ms", VIOLETA, "p95"), ("p99_ms", NARANJA, "p99")):
-        medias = [statistics.mean(float(f[campo]) / 1000 for f in por_tamano[t]) for t in tamanos]
-        izq.plot(tamanos, medias, color=color, marker="o", linewidth=2, label=nombre)
+    for (nombre, color, marcador, filas), corrimiento in zip(series, (-11, -3, 6)):
+        por = defaultdict(list)
+        for f in filas:
+            por[int(f["tamano"])].append(f)
+        tamanos = sorted(por)
+        izq.plot(tamanos, [statistics.mean(float(f["p50_ms"]) / 1000 for f in por[t]) for t in tamanos],
+                 color=color, marker=marcador, markersize=7, linewidth=2, label=nombre)
+        ritmo = {t: [int(f["confirmadas"]) / float(f["segundos_confirmacion"]) for f in por[t]] for t in tamanos}
+        medias = [statistics.mean(ritmo[t]) for t in tamanos]
+        der.plot(tamanos, medias, color=color, marker=marcador, markersize=7, linewidth=2, label=nombre)
+        for t in tamanos:
+            der.scatter([t] * len(ritmo[t]), ritmo[t], color=color, alpha=0.3, s=18, linewidths=0)
+        der.annotate(f"{medias[-1]:.0f}", (tamanos[-1], medias[-1]), textcoords="offset points",
+                     xytext=(8, corrimiento), color=TEXTO_2, fontsize=8.5)
+    if incompletas:
+        der.scatter([int(f["tamano"]) for f in incompletas],
+                    [int(f["confirmadas"]) / float(f["segundos_confirmacion"]) for f in incompletas],
+                    marker="x", color=NARANJA, s=40, label="incompletas (lo que se confirmó): lotes en paralelo de una\n"
+                                                         "cuenta (17/11) o lotes perdidos con la v0.10.1 (29/11)")
     izq.set_xscale("log")
     izq.set_yscale("log")
-    estilo(izq, "Respuesta HTTP de cada lote de hasta 1.000 (10 VUs hasta 1.000; 1 VU desde 10.000)", "Transacciones del bulk", "Segundos")
-    izq.legend(frameon=False, fontsize=9)
-
-    medias = [statistics.mean(float(f["segundos_confirmacion"]) for f in por_tamano[t]) for t in tamanos]
-    der.plot(tamanos, medias, color=AZUL, marker="o", linewidth=2, label="completas (media)")
-    for f in completas:
-        der.scatter(int(f["tamano"]), float(f["segundos_confirmacion"]), color=AZUL, alpha=0.35, s=20, linewidths=0)
-    fallidas = [f for f in filas if f["completa"] != "si"]
-    if fallidas:
-        der.scatter([int(f["tamano"]) for f in fallidas], [float(f["segundos_confirmacion"]) for f in fallidas],
-                    marker="x", color=NARANJA, s=40, label="incompletas (10 VUs: nonce salteado)")
-    for t, m in zip(tamanos, medias):
-        der.annotate(f"{t / m:.{0 if t / m >= 10 else 2}f} tx/s".replace(".", ","), (t, m), textcoords="offset points", xytext=(6, -12),
-                     color=TEXTO_2, fontsize=8)
-    der.axhline(30, color=GRIS, linestyle=":", linewidth=1)
-    der.text(1, 32, "ventana del NCT (30 s)", color=TEXTO_2, fontsize=8)
+    estilo(izq, "Respuesta HTTP de cada lote de hasta 1.000 (p50)", "Transacciones del bulk", "Segundos")
+    izq.legend(frameon=False, fontsize=8, loc="upper left")
     der.set_xscale("log")
-    der.set_yscale("log")
-    estilo(der, "Hasta confirmar todo el bulk en bloques", "Transacciones del bulk", "Segundos")
-    der.legend(frameon=False, fontsize=9, loc="upper left")
+    der.set_ylim(0, None)
+    der.text(1, 58, "hasta 1.000 el bulk entra en una ventana del NCT (30 s):\nel ritmo lo pone la ventana, no el sistema",
+             color=TEXTO_2, fontsize=8)
+    estilo(der, "Transacciones confirmadas por segundo (prefijo 6 fijo)", "Transacciones del bulk", "tx/s")
+    der.legend(frameon=False, fontsize=7.5, loc="upper left")
     guardar(fig, "bulks.png")
 
 
@@ -103,28 +124,31 @@ def prefijos():
 
 def fragmentos():
     """BC-40: tiempo por bloque y rangos prestados según FRAGMENTO_PORCENTAJE."""
-    series = [(n, c, RESULTADOS / f"fragmentos-{n}.csv") for n, c in (("gpu", AZUL), ("cpu", NARANJA))]
-    series = [(n, c, r) for n, c, r in series if r.exists()]
+    series = [("18/11 · contrato v2, 3 GPU", AZUL, "o", RESULTADOS / "fragmentos-gpu.csv"),
+              ("18/11 · CPU", NARANJA, "o", RESULTADOS / "fragmentos-cpu.csv"),
+              ("29/11 · v0.10 (v4), 3 GPU", VERDE, "s", RESULTADOS / "fragmentos-3gpu-v010.csv")]
+    series = [(n, c, m, r) for n, c, m, r in series if r.exists()]
     if not series:
-        raise FileNotFoundError("resultados/fragmentos-{gpu,cpu}.csv")
+        raise FileNotFoundError("resultados/fragmentos-*.csv")
     fig, (izq, der) = plt.subplots(1, 2, figsize=(13, 5.2), dpi=150)
     fig.patch.set_facecolor(FONDO)
-    for nombre, color, ruta in series:
+    for nombre, color, marcador, ruta in series:
         por = defaultdict(list)
         for f in leer(ruta):
             if f["segundos"]:
                 por[int(f["porcentaje"])].append(f)
         pcts = sorted(por)
         izq.plot(pcts, [statistics.mean(float(f["segundos"]) for f in por[p]) for p in pcts],
-                 color=color, marker="o", linewidth=2, label=nombre.upper())
+                 color=color, marker=marcador, markersize=7, linewidth=2, label=nombre)
         der.plot(pcts, [statistics.mean(int(f["prestados"]) for f in por[p]) for p in pcts],
-                 color=color, marker="o", linewidth=2, label=f"{nombre.upper()}: prestados")
+                 color=color, marker=marcador, markersize=7, linewidth=2, label=f"{nombre}: prestados")
         der.plot(pcts, [statistics.mean(int(f["prestados_hasta_ganar"]) for f in por[p]) for p in pcts],
-                 color=color, marker="s", linewidth=1.2, linestyle="--", label=f"{nombre.upper()}: hasta el ganador")
+                 color=color, marker=marcador, markersize=6, linewidth=1.2, linestyle="--",
+                 label=f"{nombre}: hasta el ganador")
     for ax in (izq, der):
         ax.set_xscale("log")
         ax.set_xticks([1, 5, 10, 25, 50], ["1 %", "5 %", "10 %", "25 %", "50 %"])
-    estilo(izq, "Tiempo por bloque", "FRAGMENTO_PORCENTAJE (tamaño de cada rango)", "Segundos (media)")
+    estilo(izq, "Tiempo por bloque (prefijo 9, espacio 2^38, 5 bloques por punto)", "FRAGMENTO_PORCENTAJE (tamaño de cada rango)", "Segundos (media)")
     estilo(der, "Rangos prestados por bloque", "FRAGMENTO_PORCENTAJE (tamaño de cada rango)", "Rangos (media)")
     izq.legend(frameon=False, fontsize=9)
     der.legend(frameon=False, fontsize=9)

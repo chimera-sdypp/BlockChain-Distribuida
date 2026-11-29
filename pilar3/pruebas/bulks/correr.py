@@ -18,6 +18,8 @@ las transacciones de más se rechazarían. Ver README.md.
 Contrato v2: las transacciones van firmadas por su origen y con el nonce de la cuenta. Las firma este
 script antes de correr k6 (con las cuentas de ../cuentas.py: en GKE, las del Secret cuentas-prueba) y k6 sólo manda los
 lotes. Los destinos son 100 cuentas nuevas por corrida: así se reconocen sus transacciones en la cadena.
+Cada origen manda sus lotes en orden por su propio VU (como un cliente real), y los orígenes van en paralelo:
+lotes de la misma cuenta en paralelo llegarían con nonces salteados y el NCT los rechazaría.
 Necesita k6 en el PATH y el Python de pilar2 (pilar2/.venv/bin/python), por `cryptography`.
 """
 
@@ -46,7 +48,7 @@ CAMPOS = ["corrida", "inicio", "tamano", "repeticion", "vus", "lote", "lotes",
           "mineros_gpu", "mineros_cpu", "prefijo", "altura_inicial",
           "p50_ms", "p95_ms", "p99_ms", "pedidos", "pedidos_por_s", "errores_http_pct",
           "aceptadas", "segundos_envio", "confirmadas", "segundos_confirmacion",
-          "bloques", "tx_por_bloque_prom", "tx_por_bloque_max", "completa"]
+          "bloques", "tx_por_bloque_prom", "tx_por_bloque_max", "completa", "reparto"]
 
 
 def lista_enteros(texto):
@@ -59,9 +61,18 @@ class Api:
         # Los mineros salieron de la API de la app (BC-54): los lista el gateway, en GET /mineros.
         self.gateway = (gateway or os.environ.get("GATEWAY_URL") or "").rstrip("/")
 
-    def get(self, ruta, base=None):
-        with urllib.request.urlopen((base or self.base) + ruta, timeout=15) as respuesta:
-            return json.load(respuesta)
+    def get(self, ruta, base=None, intentos=5):
+        """Reintenta los errores de paso (un timeout, un 502 de Traefik): con un bulk grande entrando, el backend
+        tarda en contestar y una corrida de 100.000 dura media hora."""
+        for intento in range(intentos):
+            try:
+                with urllib.request.urlopen((base or self.base) + ruta, timeout=60) as respuesta:
+                    return json.load(respuesta)
+            except (urllib.error.URLError, TimeoutError) as error:
+                if isinstance(error, urllib.error.HTTPError) and error.code < 500 or intento == intentos - 1:
+                    raise
+                print(f"   {ruta}: {error}; reintento", flush=True)
+                time.sleep(2)
 
     def altura(self):
         """Altura de la punta de la cadena (-1 si está vacía) y el bloque."""
@@ -69,11 +80,12 @@ class Api:
         return (bloques[0]["altura"], bloques[0]) if bloques else (-1, None)
 
     def bloques_desde(self, altura_vista):
-        """Los bloques con altura > altura_vista, del más viejo al más nuevo (de a 100 por pedido)."""
+        """Los bloques con altura > altura_vista, del más viejo al más nuevo (de a 20 por pedido: con hasta 1000
+        transacciones cada uno, una página de 100 pesa megas y tarda)."""
         punta, _ = self.altura()
         nuevos, desde = [], punta
         while desde > altura_vista:
-            limite = min(100, desde - altura_vista)
+            limite = min(20, desde - altura_vista)
             pagina = self.get(f"/api/bloques?limite={limite}&desde={desde}")
             if not pagina:
                 break
@@ -99,25 +111,40 @@ def comprobar_saldos(api, origenes, mayor):
     return necesario, faltan
 
 
-def firmar_lotes(api, origenes, cantidad, lote, archivo):
+def firmar_lotes(api, origenes, cantidad, lote, vus, archivo, archivo_colas):
     """Las `cantidad` transacciones de la corrida, firmadas y partidas en lotes: en ronda entre los
-    orígenes, de monto 1, cada una con el nonce siguiente de su origen. Devuelve los destinos."""
+    orígenes, de monto 1, cada una con el nonce siguiente de su origen.
+
+    Cada lote es de un solo origen, y los lotes de un origen van todos a la cola de un mismo VU, en orden
+    de nonce: así varios VUs mandan en paralelo sin que un nonce llegue antes que el anterior de su cuenta
+    (el NCT espera el que falta 60 s y después rechaza ese y los siguientes, «nonce salteado»). Es lo que
+    hace un cliente real: una cuenta firma y manda en orden. Con menos VUs que orígenes, un VU atiende a
+    varios. Escribe los lotes y, en `archivo_colas`, los índices de lote de cada VU. Devuelve
+    (destinos, lotes, VUs que mandan algo)."""
     nonces = {o: api.get(f"/api/cuentas/{cuenta(o)}")["nonce"] for o in origenes}
     destinos = [contrato.nueva_clave()[1] for _ in range(DESTINOS)]
     cadena = api.get("/api/cadena")["genesis"]  # v4: lo firmado lleva el hash del génesis
-    txs = []
+    por_origen = {o: [] for o in origenes}
     for k in range(cantidad):
         origen = origenes[k % len(origenes)]
         nonces[origen] += 1
-        txs.append(contrato.transaccion(PRIVADA[origen], destinos[k % DESTINOS], 1, nonces[origen], cadena=cadena))
-    lotes = [txs[i:i + lote] for i in range(0, cantidad, lote)]
+        por_origen[origen].append(contrato.transaccion(PRIVADA[origen], destinos[k % DESTINOS], 1, nonces[origen],
+                                                       cadena=cadena))
+    lotes, colas = [], [[] for _ in range(max(1, vus))]
+    for i, origen in enumerate(origenes):
+        txs = por_origen[origen]
+        for desde in range(0, len(txs), lote):
+            colas[i % len(colas)].append(len(lotes))
+            lotes.append(txs[desde:desde + lote])
+    colas = [c for c in colas if c]
     Path(archivo).write_text(json.dumps(lotes), encoding="utf-8")
-    return set(destinos)
+    Path(archivo_colas).write_text(json.dumps(colas), encoding="utf-8")
+    return set(destinos), len(lotes), len(colas)
 
 
-def correr_k6(k6, opciones, cantidad, lotes, resumen):
-    entorno = dict(os.environ, BASE_URL=opciones.url, CANTIDAD=str(cantidad), VUS=str(opciones.vus),
-                   LOTES_ARCHIVO=str(lotes), RESUMEN=str(resumen))
+def correr_k6(k6, opciones, cantidad, lotes, colas, resumen):
+    entorno = dict(os.environ, BASE_URL=opciones.url, CANTIDAD=str(cantidad), LOTES_ARCHIVO=str(lotes),
+                   COLAS_ARCHIVO=str(colas), RESUMEN=str(resumen))
     proceso = subprocess.run([k6, "run", "--quiet", str(AQUI / "bulk.js")], env=entorno,
                              capture_output=True, text=True)
     if proceso.returncode not in (0, 99):  # 99: falló algún threshold/check, igual hay métricas
@@ -172,7 +199,8 @@ def main():
     argumentos.add_argument("--gateway", help="URL del gateway, que lista los mineros (GET /mineros); por defecto GATEWAY_URL")
     argumentos.add_argument("--tamanos", type=lista_enteros, default=lista_enteros("1,10,100,1000,10000,100000"))
     argumentos.add_argument("--repeticiones", type=int, default=3)
-    argumentos.add_argument("--vus", type=int, default=10, help="usuarios virtuales de k6")
+    argumentos.add_argument("--vus", type=int, default=0,
+                            help="usuarios virtuales de k6, como mucho uno por origen (por defecto, uno por origen)")
     argumentos.add_argument("--lote", type=int, default=1000, help="transacciones por pedido (máximo 1000)")
     argumentos.add_argument("--origenes", type=lambda t: [o for o in t.split(",") if o], default=None,
                             help="las cuentas que firman, separadas por comas (por defecto, todas las de ../cuentas.py)")
@@ -180,7 +208,7 @@ def main():
                             help="segundos máximos esperando la confirmación (0: según el tamaño, ver --segundos-por-bloque)")
     argumentos.add_argument("--segundos-por-bloque", type=float, default=15.0,
                             help="tope de segundos por bloque para el timeout automático")
-    argumentos.add_argument("--tx-por-bloque", type=int, default=100,
+    argumentos.add_argument("--tx-por-bloque", type=int, default=1000,
                             help="transacciones por bloque como mucho (TX_POR_CAJA del NCT)")
     argumentos.add_argument("--intervalo", type=float, default=1.0, help="segundos entre consultas de bloques")
     argumentos.add_argument("--pausa", type=float, default=5.0, help="segundos entre corridas")
@@ -189,6 +217,7 @@ def main():
     argumentos.add_argument("--csv", type=Path, default=AQUI / "resultados.csv")
     opciones = argumentos.parse_args()
     opciones.origenes = opciones.origenes or list(ORIGENES)
+    opciones.vus = min(opciones.vus or len(opciones.origenes), len(opciones.origenes))
 
     k6 = shutil.which("k6") or sys.exit("No está k6 en el PATH (https://k6.io/docs/get-started/installation/)")
     if not 1 <= opciones.lote <= 1000:
@@ -214,18 +243,19 @@ def main():
                 mineros = api.mineros_vivos()
                 print(f"\n== {tamano} tx · repetición {repeticion} · corrida {corrida} · "
                       f"mineros gpu={mineros['gpu']} cpu={mineros['cpu']}", flush=True)
-                lotes = Path(temporal) / f"{corrida}-lotes.json"
-                destinos = firmar_lotes(api, opciones.origenes, tamano, opciones.lote, lotes)  # antes de medir
+                lotes, colas = Path(temporal) / f"{corrida}-lotes.json", Path(temporal) / f"{corrida}-colas.json"
+                destinos, cuantos_lotes, vus = firmar_lotes(api, opciones.origenes, tamano, opciones.lote,  # antes de medir
+                                                            opciones.vus, lotes, colas)
                 inicio = time.time()
-                metricas = correr_k6(k6, opciones, tamano, lotes, Path(temporal) / f"{corrida}.json")
+                metricas = correr_k6(k6, opciones, tamano, lotes, colas, Path(temporal) / f"{corrida}.json")
                 envio = time.time() - inicio
                 aceptadas = int(metrica(metricas, "tx_aceptadas", "count"))
                 timeout = timeout_para(tamano, opciones)
                 sistema = esperar_confirmacion(api, destinos, aceptadas, altura_inicial, inicio, timeout, opciones)
                 fila = {
                     "corrida": corrida, "inicio": datetime.fromtimestamp(inicio, timezone.utc).isoformat(timespec="seconds"),
-                    "tamano": tamano, "repeticion": repeticion, "vus": opciones.vus, "lote": opciones.lote,
-                    "lotes": math.ceil(tamano / opciones.lote), "mineros_gpu": mineros["gpu"], "mineros_cpu": mineros["cpu"],
+                    "tamano": tamano, "repeticion": repeticion, "vus": vus, "lote": opciones.lote,
+                    "lotes": cuantos_lotes, "mineros_gpu": mineros["gpu"], "mineros_cpu": mineros["cpu"],
                     "prefijo": (punta or {}).get("prefijo", ""), "altura_inicial": altura_inicial,
                     "p50_ms": round(metrica(metricas, "http_req_duration", "p(50)"), 1),
                     "p95_ms": round(metrica(metricas, "http_req_duration", "p(95)"), 1),
@@ -233,7 +263,7 @@ def main():
                     "pedidos": int(metrica(metricas, "http_reqs", "count")),
                     "pedidos_por_s": round(metrica(metricas, "http_reqs", "rate"), 2),
                     "errores_http_pct": round(100 * metrica(metricas, "http_req_failed", "rate"), 2),
-                    "aceptadas": aceptadas, "segundos_envio": round(envio, 2), **sistema,
+                    "aceptadas": aceptadas, "segundos_envio": round(envio, 2), **sistema, "reparto": "por_cuenta",
                 }
                 escritor.writerow(fila)
                 archivo.flush()

@@ -7,7 +7,7 @@ Manda bulks de transacciones al backend por el Ingress público y mide dos cosas
 
 | Archivo | Qué hace |
 |---|---|
-| `bulk.js` | Script de k6: manda los lotes ya firmados (hasta 1000 por `POST /api/transacciones/lote`, el máximo del backend) y los reparte entre los usuarios virtuales |
+| `bulk.js` | Script de k6: manda los lotes ya firmados (hasta 1000 por `POST /api/transacciones/lote`, el máximo del backend) cada usuario virtual, los de sus cuentas en orden de nonce |
 | `correr.py` | Por cada tamaño y repetición: anota las condiciones, firma las transacciones de la corrida (antes de medir), corre k6, sigue los bloques nuevos hasta ver todo confirmado y agrega una fila a `resultados.csv` |
 
 ## Antes de correrla
@@ -18,7 +18,7 @@ Manda bulks de transacciones al backend por el Ingress público y mide dos cosas
    - En GKE el génesis va vacío (BC-91): las cuentas que firman son las de [`../cuentas.py`](../cuentas.py), y el organizador les carga 1.000.000.000 a cada una con `cuentas.py fondear` (ver [`../README.md`](../README.md)).
    - `correr.py` lo comprueba con `/api/saldos` antes de empezar y no corre si no alcanza (salvo con `--permitir-rechazos`).
 3. **Mismas condiciones en todas las corridas.** Prefijo fijo (`AJUSTAR_PREFIJO=0` y `PREFIJO_BASE`), el mismo `FRAGMENTO_PORCENTAJE` y la misma cantidad de mineros, con el escalador pausado para que no cambie las VMs en el medio. Todo eso lo deja el workflow «Pilar 3 · Preparar prueba» ([`../README.md`](../README.md)). El CSV guarda en cada fila los mineros vivos por tipo y el prefijo del último bloque al empezar.
-4. **Un prefijo bajo.** Entran como mucho 100 transacciones por bloque (`TX_POR_CAJA` del NCT) y los bloques salen de a uno: 100.000 transacciones son 1000 bloques. Con el prefijo ajustado a 30 s por bloque serían más de 8 horas por corrida; con un prefijo fijo de 4 o 5 cada bloque tarda segundos. Ese techo de transacciones por bloque es parte de lo que mide la prueba.
+4. **Un prefijo bajo.** Entran como mucho 1000 transacciones por bloque (`TX_POR_CAJA` del NCT; 100 hasta BC-89) y los bloques salen de a uno: 100.000 transacciones son al menos 100 bloques. Con el prefijo ajustado a 60 s por bloque (`SEGUNDOS_POR_BLOQUE` del TrP) serían más de 100 minutos por corrida; con el prefijo fijo en el piso del génesis (6) cada bloque tarda segundos y se mide el resto del sistema.
 
 ## Correrla
 
@@ -36,19 +36,19 @@ $P correr.py --url http://<IP del Ingress> --tamanos 100000                     
 |---|---|---|
 | `--tamanos` | `1,10,100,1000,10000,100000` | Tamaños del bulk |
 | `--repeticiones` | 3 | Corridas por tamaño |
-| `--vus` | 10 | Usuarios virtuales de k6 (nunca más que lotes) |
+| `--vus` | uno por origen | Usuarios virtuales de k6, como mucho uno por origen (con menos, un VU atiende a varios orígenes) |
 | `--lote` | 1000 | Transacciones por pedido (máximo del backend: 1000) |
 | `--origenes` | las de `../cuentas.py` | Las cuentas que firman; se reparten en ronda |
 | `--timeout` | según el tamaño | Segundos máximos esperando la confirmación (si se pasa, la fila queda con `completa=no`). Si no se da: 120 + `--segundos-por-bloque` × bloques necesarios (de 135 s para 1 tx a unas 4 h para 100.000) |
 | `--segundos-por-bloque` | 15 | Tope de segundos por bloque para el timeout automático |
-| `--tx-por-bloque` | 100 | Transacciones por bloque como mucho (`TX_POR_CAJA` del NCT) |
+| `--tx-por-bloque` | 1000 | Transacciones por bloque como mucho (`TX_POR_CAJA` del NCT) |
 | `--intervalo` | 1 | Segundos entre consultas de bloques (la resolución del tiempo de confirmación) |
 | `--pausa` | 5 | Segundos entre corridas |
 | `--csv` | `resultados.csv` | Se agrega al final, así se puede seguir otro día |
 
 ### Carga de k6 (lo que pide documentar BC-38)
 
-- **Usuarios virtuales:** `--vus` (10). Cada uno manda lotes hasta que no quedan (executor `shared-iterations`). Un bulk de 1 a 1000 es un solo pedido, así que lo manda un solo VU.
+- **Usuarios virtuales:** uno por cuenta que firma (3 con las de `../cuentas.py`), como clientes reales. Cada lote es de una sola cuenta y cada VU manda los de su cuenta en orden de nonce (executor `per-vu-iterations`); las cuentas van en paralelo. Antes los lotes mezclaban cuentas y los VUs se los repartían: dos lotes de la misma cuenta en paralelo llegaban con nonces salteados y el NCT, pasados 60 s, rechazaba el que faltaba y todos los siguientes («nonce salteado»). Por eso las corridas de 10.000 y 100.000 del 17/11 son con 1 VU (columna `reparto` vacía o `mezclado`; `por_cuenta` desde el 29/11).
 - **Ramp-up:** ninguno. Los VUs arrancan juntos, porque se mide el sistema recibiendo el bulk de golpe.
 - **Duración:** la que tarde en mandar todos los lotes (columna `segundos_envio`). No hay una duración fija.
 
@@ -60,6 +60,7 @@ Cada transacción de una corrida va a un destino `b38-<corrida>-<n>`: así se re
 |---|---|
 | `corrida`, `inicio`, `tamano`, `repeticion` | Identifican la corrida (`inicio` en UTC) |
 | `vus`, `lote`, `lotes` | La carga de k6 |
+| `reparto` | `por_cuenta`: un VU por cuenta, lotes de una sola cuenta (desde el 29/11); `mezclado` o vacío: lotes con las tres cuentas repartidos entre los VUs |
 | `mineros_gpu`, `mineros_cpu`, `prefijo`, `altura_inicial` | Condiciones al empezar |
 | `p50_ms`, `p95_ms`, `p99_ms` | Latencia de cada pedido de lote |
 | `pedidos`, `pedidos_por_s`, `errores_http_pct` | Pedidos hechos, ritmo y porcentaje de fallidos |
@@ -70,6 +71,24 @@ Cada transacción de una corrida va a un destino `b38-<corrida>-<n>`: así se re
 | `completa` | `si` si se confirmaron todas las aceptadas antes del timeout |
 
 Los gráficos comparativos salen de este CSV ([BC-42](https://distribuido.atlassian.net/browse/BC-42)).
+
+## Resultados (29/11 en GKE, v0.10)
+
+Están en [`resultados-v010.csv`](resultados-v010.csv). Corrieron con:
+- Contrato v4 y 1.000 tx por bloque.
+- 3 GPU: la RTX 4060 y 2 T4 de Colab.
+- `preparar.sh condiciones 6 0 10`, o sea prefijo fijo de 6 y fragmento del 10 %.
+- Las cuentas carga-1..3.
+
+El análisis y la comparación con el 17/11 están en [ANALISIS.md](../ANALISIS.md#repetición-con-la-v010-2911-bc-115).
+
+| Bulk | Un VU por cuenta (3 VUs) | 1 VU |
+|---:|---|---|
+| `1` a `1.000` | 12/12 completas, `8–24 s` (la ventana del NCT) | — |
+| `10.000` | 3/3, `106–110 s` (`93` tx/s) | 3/3, `146–154 s` (`66` tx/s) |
+| `100.000` | 1/1, `1.107 s` (`90` tx/s) | 1/1, `1.266 s` (`79` tx/s) |
+
+Las filas `por_cuenta` anteriores a las 19:07 UTC son con la v0.10.1. Ahí se perdían lotes al bajar réplicas del backend: 1 de 3 completas en `10.000`, y la de `100.000` no guardó fila. Se corrigió en la v0.10.2. Las filas `mezclado` con 4 VUs son de antes de que `correr.py` armara los lotes por cuenta.
 
 ## Resultados (17/11 en GKE)
 

@@ -6,6 +6,7 @@ namespace: blockchain
 
 resources:
   - namespace.yaml
+  - tls.yaml
   - rabbitmq.yaml
   - redis.yaml
   - backend.yaml
@@ -23,6 +24,7 @@ configMapGenerator:
       - rabbitmq/enabled_plugins
       - rabbitmq/colas.json
       - rabbitmq/iniciar.sh
+      - rabbitmq/inter_node_tls.config
   - name: redis-config
     files:
       - redis/iniciar.sh

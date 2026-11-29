@@ -1,8 +1,14 @@
 # Versiones
 
-Versión actual: **0.9.2** (29/11/2026)
+Versión actual: **0.10.0** (29/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.10.0 — 29/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **TLS entre servicios** (#118, BC-123 a BC-125): cert-manager arma una CA interna del namespace (`ca-interna`) y firma los certificados de Redis/Sentinel y de RabbitMQ, que atienden sólo por TLS (Redis 6379/26379, AMQP 5671; la replicación de Redis y la distribución de Erlang entre nodos de RabbitMQ también van por TLS). Los servicios montan sólo `ca.crt` (`TLS_CA`) y verifican certificado y nombre. El Pipeline 2 migra reiniciando juntos todos los pods de Redis y de RabbitMQ (exige que el primario sea `redis-0`).
 
 ## 0.9.2 — 29/11/2026
 

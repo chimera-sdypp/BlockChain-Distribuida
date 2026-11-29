@@ -57,7 +57,9 @@ spec:
             - { name: https, containerPort: 8443 }
           env:
             - { name: RABBIT_HOST, value: rabbitmq }
+            - { name: RABBIT_PUERTO, value: "5671" }
             - { name: REDIS_SENTINELS, value: "redis:26379" }
+            - { name: TLS_CA, value: /ca/ca.crt }    # Redis y RabbitMQ por TLS (BC-124/125)
             - { name: TASK_LEASE_SECONDS, value: "30" }
             - { name: TLS_CERTIFICADO, value: /tls/tls.crt }
             - { name: TLS_CLAVE, value: /tls/tls.key }
@@ -71,6 +73,7 @@ spec:
           volumeMounts:
             - { name: logs, mountPath: /app/logs }
             - { name: tmp, mountPath: /tmp }
+            - { name: ca, mountPath: /ca, readOnly: true }
             - { name: tls, mountPath: /tls, readOnly: true }
           resources:
             requests: { cpu: 50m, memory: 96Mi }
@@ -96,6 +99,8 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: ca              # sólo el certificado de la CA interna, no su clave
+          secret: { secretName: ca-interna, items: [{ key: ca.crt, path: ca.crt }] }
         - name: tls
           secret: { secretName: gateway-tls, optional: true }
 ---

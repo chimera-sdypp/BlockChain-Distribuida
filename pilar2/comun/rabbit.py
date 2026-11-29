@@ -8,6 +8,7 @@ instancia: es segura entre hilos y, después de `conectar`, se mantiene viva sol
 import json
 import logging
 import socket
+import ssl
 import threading
 import time
 from functools import partial
@@ -20,7 +21,8 @@ log = logging.getLogger(__name__)
 
 # socket.gaierror: pika no envuelve la falla de DNS (por ejemplo, el pod arranca antes que el DNS del
 # cluster resuelva «rabbitmq»); sin esto, el hilo que conecta muere y el servicio nunca queda listo.
-ERRORES = (AMQPConnectionError, AMQPChannelError, socket.gaierror)
+# ssl.SSLError: tampoco envuelve una falla de TLS (por ejemplo, un certificado que no verifica, BC-125).
+ERRORES = (AMQPConnectionError, AMQPChannelError, socket.gaierror, ssl.SSLError)
 # Fallas de la infraestructura, no del mensaje: por ejemplo, Redis mientras Sentinel elige otro primario.
 # ReadOnlyError: se escribió en el primario viejo, que ya pasó a ser réplica.
 TRANSITORIOS = ERRORES + (redis.ConnectionError, redis.TimeoutError, redis.ReadOnlyError)
@@ -28,12 +30,19 @@ ESPERA_TRANSITORIO = 1  # segundos antes de devolver el mensaje, para no girar e
 LATIDO = 30  # heartbeat de AMQP, en segundos
 
 
+def opciones_tls(config):
+    """Con TLS_CA, AMQP por TLS (BC-125): verifica el certificado de RabbitMQ y su nombre. Sin ella, None."""
+    if not getattr(config, "tls_ca", None):
+        return None
+    return pika.SSLOptions(ssl.create_default_context(cafile=config.tls_ca), server_hostname=config.rabbit_host)
+
+
 class Rabbit:
     def __init__(self, config, colas=()):
         self._parametros = pika.ConnectionParameters(
             host=config.rabbit_host, port=config.rabbit_puerto, virtual_host=config.rabbit_vhost,
             credentials=pika.PlainCredentials(config.rabbit_usuario, config.rabbit_clave),
-            heartbeat=LATIDO, blocked_connection_timeout=60)
+            heartbeat=LATIDO, blocked_connection_timeout=60, ssl_options=opciones_tls(config))
         self._colas = tuple(colas)
         self._prefetch = config.rabbit_prefetch
         self._conexion = self._canal = None

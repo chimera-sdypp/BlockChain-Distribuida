@@ -53,6 +53,8 @@ spec:
             - { name: http, containerPort: 8080 }
           env:
             - { name: RABBIT_HOST, value: rabbitmq }
+            - { name: RABBIT_PUERTO, value: "5671" }
+            - { name: TLS_CA, value: /ca/ca.crt }    # Redis y RabbitMQ por TLS (BC-124/125)
             - name: RABBIT_USUARIO
               valueFrom: { secretKeyRef: { name: blockchain-secretos, key: RABBIT_USUARIO } }
             - name: RABBIT_CLAVE
@@ -60,6 +62,7 @@ spec:
           volumeMounts:
             - { name: logs, mountPath: /app/logs }
             - { name: tmp, mountPath: /tmp }
+            - { name: ca, mountPath: /ca, readOnly: true }
           resources:
             requests: { cpu: 50m, memory: 96Mi }
             limits: { memory: 256Mi }
@@ -86,3 +89,5 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: ca              # sólo el certificado de la CA interna, no su clave
+          secret: { secretName: ca-interna, items: [{ key: ca.crt, path: ca.crt }] }

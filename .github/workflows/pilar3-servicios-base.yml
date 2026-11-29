@@ -20,6 +20,7 @@ on:
       - "pilar2/k8s/redis/**"
       - "pilar2/k8s/monitoreo/**"
       - "pilar2/k8s/network-policies.yaml"
+      - "pilar2/k8s/tls.yaml"
       - ".github/workflows/pilar3-servicios-base.yml"
   push:
     branches: [main]
@@ -35,6 +36,7 @@ on:
       - "pilar2/k8s/redis/**"
       - "pilar2/k8s/monitoreo/**"
       - "pilar2/k8s/network-policies.yaml"
+      - "pilar2/k8s/tls.yaml"
       - ".github/workflows/pilar3-servicios-base.yml"
   workflow_dispatch:
 
@@ -162,9 +164,33 @@ jobs:
           kubectl -n blockchain create secret generic escalador-clave --from-literal=ESCALADOR_CLAVE="$ESCALADOR_CLAVE" \
             --dry-run=client -o yaml | kubectl apply -f -
 
+      # BC-123 a BC-125: Redis y RabbitMQ sólo por TLS. Pasar de texto plano a TLS no se puede de a un pod (uno con
+      # TLS y uno sin TLS no se hablan: el rolling update se traba), así que si el que corre no tiene TLS se borran
+      # todos sus pods juntos. Redis vuelve con redis-0 de primario (ningún Sentinel contesta: iniciar.sh): si el
+      # primario es otro, se frena antes de tocar nada para no perder lo que redis-0 todavía no copió.
       - name: RabbitMQ y Redis
         run: |
+          sin_tls() {
+            kubectl -n blockchain get statefulset "$1" > /dev/null 2>&1 || return 1
+            ! kubectl -n blockchain get statefulset "$1" \
+              -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].name}' | grep -q tls
+          }
+          migrar=()
+          for s in redis rabbitmq; do if sin_tls "$s"; then migrar+=("$s"); fi; done
+          if [[ " ${migrar[*]} " == *" redis "* ]]; then
+            primario=$(kubectl -n blockchain exec redis-0 -c sentinel -- \
+              redis-cli -p 26379 sentinel get-master-addr-by-name mymaster | head -1)
+            if [[ $primario != redis-0.* ]]; then
+              echo "::error::El primario de Redis es $primario, no redis-0: pasarlo a redis-0 antes de migrar a TLS."
+              exit 1
+            fi
+          fi
           kubectl kustomize --load-restrictor LoadRestrictionsNone pilar3/k8s/servicios-base | kubectl apply -f -
+          kubectl -n blockchain wait --for=condition=Ready certificate --all --timeout=5m
+          for s in "${migrar[@]}"; do
+            echo "$s pasa a TLS: se reinician todos sus pods juntos"
+            kubectl -n blockchain delete pod -l "app=$s" --wait=false
+          done
           kubectl -n blockchain rollout status statefulset/rabbitmq --timeout=10m
           kubectl -n blockchain rollout status statefulset/redis --timeout=10m
 

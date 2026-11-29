@@ -1,4 +1,5 @@
 # Redis: redis-0 primario y redis-1/-2 réplicas, con un Sentinel en cada pod que elige otro primario si cae.
+# Todo por TLS (BC-124): el certificado es el Secret redis-tls (tls.yaml) y redis-cli necesita --tls --cacert /tls/ca.crt.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -79,6 +80,7 @@ spec:
             - { name: scripts, mountPath: /scripts }
             - { name: config, mountPath: /config }
             - { name: tmp, mountPath: /tmp }
+            - { name: tls, mountPath: /tls, readOnly: true }
           securityContext:
             allowPrivilegeEscalation: false
             runAsNonRoot: true
@@ -95,16 +97,17 @@ spec:
             - { name: datos, mountPath: /data }
             - { name: config, mountPath: /config }
             - { name: tmp, mountPath: /tmp }
+            - { name: tls, mountPath: /tls, readOnly: true }
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { memory: 1Gi }    # ~300k tx:* (bulks de 100.000) ocupan ~500 MB: con 512Mi lo mataba el OOM
           readinessProbe:
             exec:
-              command: ["sh", "-c", "redis-cli ping | grep -q PONG"]
+              command: ["sh", "-c", "redis-cli --tls --cacert /tls/ca.crt ping | grep -q PONG"]
             periodSeconds: 5
           livenessProbe:
             exec:
-              command: ["redis-cli", "ping"]
+              command: ["redis-cli", "--tls", "--cacert", "/tls/ca.crt", "ping"]
             initialDelaySeconds: 15
             periodSeconds: 10
           securityContext:
@@ -121,12 +124,13 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /config }
             - { name: tmp, mountPath: /tmp }
+            - { name: tls, mountPath: /tls, readOnly: true }
           resources:
             requests: { cpu: 20m, memory: 32Mi }
             limits: { memory: 64Mi }
           readinessProbe:
             exec:
-              command: ["sh", "-c", "redis-cli -p 26379 ping | grep -q PONG"]
+              command: ["sh", "-c", "redis-cli --tls --cacert /tls/ca.crt -p 26379 ping | grep -q PONG"]
             periodSeconds: 5
           securityContext:
             allowPrivilegeEscalation: false
@@ -141,6 +145,8 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: tls             # 0440 + fsGroup: el usuario redis lee la clave
+          secret: { secretName: redis-tls, defaultMode: 0440 }
   volumeClaimTemplates:
     - metadata:
         name: datos

@@ -1,0 +1,79 @@
+# TLS entre servicios (BC-123): una CA propia del namespace, hecha y renovada por cert-manager, firma los
+# certificados de Redis/Sentinel y de RabbitMQ. Los clientes montan sólo su ca.crt (TLS_CA) para verificarlos.
+# Necesita cert-manager en el cluster: en GKE lo instala el Pipeline 2; en k3s, ver pilar2/README.md.
+#
+# 1. Un emisor autofirmado, que sólo firma la CA.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: autofirmado
+spec:
+  selfSigned: {}
+---
+# 2. La CA (Secret ca-interna). Si se renueva, cert-manager vuelve a firmar los certificados de abajo.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ca-interna
+spec:
+  isCA: true
+  commonName: ca-interna-blockchain
+  secretName: ca-interna
+  duration: 87600h      # 10 años
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: autofirmado, kind: Issuer }
+---
+# 3. El emisor que firma con esa CA.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: ca-interna
+spec:
+  ca:
+    secretName: ca-interna
+---
+# Redis y Sentinel: los clientes entran por el Service redis (Sentinel) y después al primario por su
+# nombre en redis-headless (Sentinel anuncia nombres, no IPs). 127.0.0.1: las probes y redis-cli del pod.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: redis-tls
+spec:
+  secretName: redis-tls
+  # Un año; cert-manager lo renueva un mes antes. Redis y RabbitMQ leen el certificado al arrancar:
+  # el renovado entra con el próximo reinicio de los pods (kubectl rollout restart sts/redis sts/rabbitmq).
+  duration: 8760h
+  renewBefore: 720h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: [server auth, client auth]   # client auth: las réplicas y los Sentinel se conectan entre sí
+  dnsNames:
+    - redis
+    - redis.blockchain.svc
+    - redis.blockchain.svc.cluster.local
+    - "*.redis-headless"
+    - "*.redis-headless.blockchain.svc"
+    - "*.redis-headless.blockchain.svc.cluster.local"
+    - localhost
+  ipAddresses: ["127.0.0.1"]
+  issuerRef: { name: ca-interna, kind: Issuer }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: rabbitmq-tls
+spec:
+  secretName: rabbitmq-tls
+  duration: 8760h
+  renewBefore: 720h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: [server auth, client auth]   # client auth: los nodos se conectan entre sí (inter_node_tls.config)
+  dnsNames:
+    - rabbitmq
+    - rabbitmq.blockchain.svc
+    - rabbitmq.blockchain.svc.cluster.local
+    - "*.rabbitmq-headless"
+    - "*.rabbitmq-headless.blockchain.svc"
+    - "*.rabbitmq-headless.blockchain.svc.cluster.local"
+    - localhost
+  ipAddresses: ["127.0.0.1"]
+  issuerRef: { name: ca-interna, kind: Issuer }

@@ -60,8 +60,8 @@ admin rabbitmq-1 delete queue --name prueba-ha >/dev/null
 
 echo "== Redis"
 k rollout status sts/redis --timeout=300s >/dev/null
-rcli() { local pod=$1; shift; k exec "$pod" -c redis -- redis-cli "$@"; }
-primario() { k exec "$1" -c sentinel -- redis-cli -p 26379 sentinel get-master-addr-by-name mymaster | sed -n 1p | cut -d. -f1; }
+rcli() { local pod=$1; shift; k exec "$pod" -c redis -- redis-cli --tls --cacert /tls/ca.crt "$@"; }
+primario() { k exec "$1" -c sentinel -- redis-cli --tls --cacert /tls/ca.crt -p 26379 sentinel get-master-addr-by-name mymaster | sed -n 1p | cut -d. -f1; }
 viejo=$(primario redis-0)
 ok "primario: $viejo"
 for pod in redis-0 redis-1 redis-2; do

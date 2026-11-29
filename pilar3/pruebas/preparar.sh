@@ -202,10 +202,10 @@ reiniciar() {
             && echo "Cola $cola vacía" || echo "::warning::No se pudo vaciar la cola $cola"
     done
 
-    primario=$(k exec redis-0 -c sentinel -- redis-cli -p 26379 sentinel get-master-addr-by-name mymaster | head -1)
+    primario=$(k exec redis-0 -c sentinel -- redis-cli --tls --cacert /tls/ca.crt -p 26379 sentinel get-master-addr-by-name mymaster | head -1)
     echo "Vaciando Redis (primario: $primario); las réplicas copian el FLUSHALL"
-    k exec redis-0 -c redis -- redis-cli -h "$primario" FLUSHALL
-    k exec redis-0 -c redis -- redis-cli -h "$primario" WAIT 1 5000 > /dev/null
+    k exec redis-0 -c redis -- redis-cli --tls --cacert /tls/ca.crt -h "$primario" FLUSHALL
+    k exec redis-0 -c redis -- redis-cli --tls --cacert /tls/ca.crt -h "$primario" WAIT 1 5000 > /dev/null
 
     echo "Prendiendo el NCT y el TrP: el NCT carga el génesis al arrancar"
     k scale deploy nct --replicas="$replicas_nct"

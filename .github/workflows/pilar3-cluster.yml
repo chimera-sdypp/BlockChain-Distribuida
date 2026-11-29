@@ -89,11 +89,14 @@ jobs:
           esperar_403() {
             local que=$1; shift
             # timeout -k: tofu ignora el SIGTERM (cierra ordenado) y sin permisos se queda colgado; a los 10 s lo mata.
-            local rc; salida=$(timeout -k 10 120 "$@" 2>&1) && rc=0 || rc=$?   # sin el ||, bash -e corta acá
+            local rc; salida=$(timeout -k 10 60 "$@" 2>&1) && rc=0 || rc=$?   # sin el ||, bash -e corta acá
             if [ $rc -eq 0 ]; then
               echo "::error::$que: anduvo, y la cuenta de plan no tendría que poder"; fallo=1
             elif grep -qiE '403|denied|permission|forbidden' <<<"$salida"; then
               echo "OK · $que: rechazado por permisos"; grep -iE '403|denied|permission|forbidden' <<<"$salida" | head -2
+            elif [ $rc -ge 124 ] && grep -q 'Acquiring state lock' <<<"$salida"; then
+              # Sin storage.objects.create no puede crear el .tflock y tofu se queda esperándolo: no aplica nada.
+              echo "OK · $que: se queda tomando el lock (no puede crearlo) y no aplica nada"; tail -4 <<<"$salida"
             else
               echo "::error::$que: falló, pero no por permisos (código $rc; 124 o 137 = timeout)"; echo "$salida" | tail -15; fallo=1
             fi

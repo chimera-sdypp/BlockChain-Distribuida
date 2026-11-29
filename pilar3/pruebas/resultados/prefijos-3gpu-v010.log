@@ -1,0 +1,32 @@
+Cuentas de las pruebas: carga-1, carga-2, carga-3 (de el Secret blockchain/cuentas-prueba)
+== prefijo de 6: fijando en el TrP…
+   bloque 1:    1.80 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+   bloque 2:    1.26 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+   bloque 3:    2.14 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+   bloque 4:    0.96 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+   bloque 5:    2.28 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+== prefijo de 7: fijando en el TrP…
+   bloque 1:    0.95 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 2:    1.70 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 3:    2.67 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 4:    1.45 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+   bloque 5:    1.62 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+== prefijo de 8: fijando en el TrP…
+   bloque 1:    1.03 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+   bloque 2:    3.03 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 3:    1.80 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 4:    1.84 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+   bloque 5:    3.48 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+== prefijo de 9: fijando en el TrP…
+   bloque 1:   12.91 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 2:   45.61 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 3:    2.14 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+   bloque 4:   30.97 s, 0 rearmados, 8975128d984213d4edfc2ea36e1f3085fb83445b8fd5de16487e689f3ad032d2
+   bloque 5:   10.25 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+== prefijo de 10: fijando en el TrP…
+   bloque 1:  299.18 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+   bloque 2:   38.76 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+   bloque 3:   41.79 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+   bloque 4:  209.74 s, 0 rearmados, d25d5afdf5661052972d66f154bdf204a7c57211e5fe043b3edc5a4490aa2cf4
+   bloque 5:  200.13 s, 0 rearmados, 7c62b51a90c23695362f752911877d9e7ab5d313588efa01019816d70d19b510
+== devuelvo el TrP a como estaba: {'PREFIJO_BASE': '6', 'AJUSTAR_PREFIJO': '0', 'ESPACIO_NONCES': '4294967296'}

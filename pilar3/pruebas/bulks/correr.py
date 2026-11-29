@@ -180,7 +180,7 @@ def main():
                             help="segundos máximos esperando la confirmación (0: según el tamaño, ver --segundos-por-bloque)")
     argumentos.add_argument("--segundos-por-bloque", type=float, default=15.0,
                             help="tope de segundos por bloque para el timeout automático")
-    argumentos.add_argument("--tx-por-bloque", type=int, default=100,
+    argumentos.add_argument("--tx-por-bloque", type=int, default=1000,
                             help="transacciones por bloque como mucho (TX_POR_CAJA del NCT)")
     argumentos.add_argument("--intervalo", type=float, default=1.0, help="segundos entre consultas de bloques")
     argumentos.add_argument("--pausa", type=float, default=5.0, help="segundos entre corridas")

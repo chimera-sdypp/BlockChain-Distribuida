@@ -89,7 +89,7 @@ jobs:
           esperar_403() {
             local que=$1; shift
             # timeout: un tofu apply sin permisos se quedó reintentando 10 min en la primera corrida.
-            salida=$(timeout 180 "$@" 2>&1); local rc=$?
+            local rc; salida=$(timeout 180 "$@" 2>&1) && rc=0 || rc=$?   # sin el ||, bash -e corta acá
             if [ $rc -eq 0 ]; then
               echo "::error::$que: anduvo, y la cuenta de plan no tendría que poder"; fallo=1
             elif grep -qiE '403|denied|permission|forbidden' <<<"$salida"; then

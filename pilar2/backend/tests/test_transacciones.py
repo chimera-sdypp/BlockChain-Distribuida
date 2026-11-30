@@ -21,6 +21,7 @@ class RedisFalso:
     def __init__(self, falla=False, aprobadas=APROBADAS, permisos=()):
         """Las cuentas de `aprobadas` están en `cuentas` y las claves de `permisos`, en `permisos` (BC-94)."""
         self.hashes, self.falla = {}, falla
+        self.recibidas = {}  # tx:recibidas (BC-126): id → hora
         if aprobadas:
             self.hashes[contrato.CUENTAS] = {CUENTA[n]: json.dumps({"tipo": "usuario", "nombre": n}) for n in aprobadas}
         if permisos:
@@ -58,6 +59,11 @@ class RedisFalso:
         for clave in claves:
             self.hashes.pop(clave, None)
 
+    def zrem(self, clave, *ids):
+        assert clave == contrato.RECIBIDAS
+        for id_ in ids:
+            self.recibidas.pop(id_, None)
+
     def pipeline(self, transaction=True):
         return TuberiaFalsa(self)
 
@@ -68,16 +74,20 @@ class RedisFalso:
         return lambda **_: pytest.fail("este Redis falso sólo sabe LUA_CREAR")
 
     def _crear(self, keys, args):
-        """LUA_CREAR: si alguna clave ya existe devuelve sus índices (desde 1); si no, las crea todas."""
+        """LUA_CREAR: si alguna clave ya existe devuelve sus índices (desde 1); si no, las crea todas y las anota en
+        tx:recibidas, la última de KEYS."""
         if self.falla:
             raise redis.ConnectionError("Redis caído")
-        repetidas = [i + 1 for i, clave in enumerate(keys) if clave in self.hashes]
+        *txs, indice = keys
+        assert indice == contrato.RECIBIDAS
+        repetidas = [i + 1 for i, clave in enumerate(txs) if clave in self.hashes]
         if repetidas:
             return repetidas
-        n, campos = int(args[0]), args[1:]
-        for i, clave in enumerate(keys):
+        n, ahora, campos = int(args[0]), args[1], args[2:]
+        for i, clave in enumerate(txs):
             pares = campos[i * 2 * n:(i + 1) * 2 * n]
             self.hashes[clave] = dict(zip(pares[::2], pares[1::2]))
+            self.recibidas[clave[3:]] = ahora
         return []
 
 
@@ -92,6 +102,15 @@ class TuberiaFalsa:
 
     def hmget(self, clave, campos):
         self.pendientes.append(lambda: self.redis.hmget(clave, campos))
+        return self
+
+    def delete(self, *claves):
+        self.pendientes.append(lambda: self.redis.delete(*claves))
+        return self
+
+    def zrem(self, clave, *ids):
+        self.pendientes.append(lambda: self.redis.zrem(clave, *ids))
+        return self
 
     def execute(self):
         return [pendiente() for pendiente in self.pendientes]

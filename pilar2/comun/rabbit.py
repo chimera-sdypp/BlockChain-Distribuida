@@ -26,7 +26,16 @@ ERRORES = (AMQPConnectionError, AMQPChannelError, socket.gaierror, ssl.SSLError)
 # Fallas de la infraestructura, no del mensaje: por ejemplo, Redis mientras Sentinel elige otro primario.
 # ReadOnlyError: se escribió en el primario viejo, que ya pasó a ser réplica.
 TRANSITORIOS = ERRORES + (redis.ConnectionError, redis.TimeoutError, redis.ReadOnlyError)
-ESPERA_TRANSITORIO = 1  # segundos antes de devolver el mensaje, para no girar en vacío
+# BC-126: una falla de la infraestructura no devuelve el mensaje (nack con requeue), porque RabbitMQ 4 descarta el
+# de una cola quorum entregado más de 20 veces (delivery-limit), sin DLQ: con dos NCT, ~20 s sin Redis alcanzaban.
+# Se publica una copia con el número de reintento en REINTENTO (una copia empieza de cero en el delivery-limit) y
+# se hace ack del original. La espera crece 1, 2, 4, 8, 8… s; tras REINTENTOS_MAXIMOS (unos 5 min) se descarta, y
+# las transacciones las recupera el reconciliador del NCT. El delivery-limit sigue frenando a un mensaje que
+# tira abajo al consumidor una y otra vez.
+ESPERA_TRANSITORIO = 1  # segundos antes del primer reintento, para no girar en vacío
+ESPERA_MAXIMA = 8
+REINTENTOS_MAXIMOS = 40
+REINTENTO = "x-reintento"
 LATIDO = 30  # heartbeat de AMQP, en segundos
 
 
@@ -149,6 +158,19 @@ class Rabbit:
             self._canal.basic_ack(metodo.delivery_tag)
             return resultado
 
+    def en_cola(self, cola):
+        """Cuántos mensajes esperan en la cola sin entregarse a nadie (no cuenta los que tiene un consumidor)."""
+        with self._lock:
+            for intento in (1, 2):
+                try:
+                    if not self.conectado():
+                        self._abrir()
+                    return self._canal.queue_declare(cola, passive=True).method.message_count
+                except ERRORES:
+                    self._cerrar()
+                    if intento == 2:
+                        raise
+
     def suscripto(self):
         """True cuando la cola de `suscribir` ya está atada y recibiendo."""
         return self._suscripto
@@ -184,15 +206,15 @@ class Rabbit:
         """Bloquea el hilo: por cada mensaje llama a manejador(dict) y hace ack si termina bien.
 
         Si el manejador falla por el mensaje, vuelve a la cola una vez; si vuelve a fallar, se
-        descarta (queda el error en el log). Si falla por RabbitMQ o Redis caídos, vuelve a la
-        cola siempre. Si se corta la conexión, reconecta y sigue.
+        descarta (queda el error en el log). Si falla por RabbitMQ o Redis caídos, se reintenta con
+        espera creciente durante unos 5 minutos (BC-126). Si se corta la conexión, reconecta y sigue.
         """
         self._consumiendo = True
         try:
             while not self._detenido:
                 self.conectar()
                 try:
-                    self._canal.basic_consume(cola, partial(self._entregar, cola, manejador))
+                    self._canal.basic_consume(cola, partial(self._entregar, cola, manejador, copiar=True))
                     self._canal.start_consuming()
                 except ERRORES as error:
                     log.warning("Se cortó el consumo de %s (%r); reconecto", cola, error)
@@ -212,13 +234,33 @@ class Rabbit:
         """Como _entregar, pero el manejador recibe también la clave del aviso (`bloque.confirmado`, …)."""
         self._entregar(exchange, partial(manejador, metodo.routing_key), canal, metodo, propiedades, cuerpo)
 
-    def _entregar(self, cola, manejador, canal, metodo, propiedades, cuerpo):
+    def _entregar(self, cola, manejador, canal, metodo, propiedades, cuerpo, copiar=False):
+        """Con copiar (las colas de `consumir`), una falla de la infraestructura vuelve como copia (BC-126). Los
+        avisos de `suscribir` van en una cola clásica exclusiva, sin delivery-limit: ahí se devuelve el mensaje."""
         try:
             manejador(json.loads(cuerpo))
         except TRANSITORIOS as error:
-            log.warning("Falló un mensaje de %s por la infraestructura (%r); vuelve a la cola", cola, error)
-            time.sleep(ESPERA_TRANSITORIO)
-            canal.basic_nack(metodo.delivery_tag, requeue=True)
+            if not copiar:
+                log.warning("Falló un mensaje de %s por la infraestructura (%r); vuelve a la cola", cola, error)
+                time.sleep(ESPERA_TRANSITORIO)
+                canal.basic_nack(metodo.delivery_tag, requeue=True)
+                return
+            reintento = int((propiedades.headers or {}).get(REINTENTO, 0)) + 1
+            if reintento > REINTENTOS_MAXIMOS:
+                log.error("Falló un mensaje de %s por la infraestructura %d veces (%r); se descarta",
+                          cola, reintento, error)
+                canal.basic_nack(metodo.delivery_tag, requeue=False)
+                return
+            espera = min(ESPERA_TRANSITORIO * 2 ** (reintento - 1), ESPERA_MAXIMA)
+            log.warning("Falló un mensaje de %s por la infraestructura (%r); reintento %d en %g s",
+                        cola, error, reintento, espera)
+            time.sleep(espera)
+            copia = pika.BasicProperties(content_type=propiedades.content_type, delivery_mode=2,
+                                         headers={**(propiedades.headers or {}), REINTENTO: reintento})
+            # Primero la copia (con confirmación) y después el ack: si el pod muere en el medio, queda repetido, no
+            # perdido. Si la copia no se puede publicar, la excepción corta el consumo y el original vuelve solo.
+            canal.basic_publish("", cola, cuerpo, copia, mandatory=True)
+            canal.basic_ack(metodo.delivery_tag)
         except Exception:
             reencolar = not metodo.redelivered
             log.exception("Falló un mensaje de %s; %s", cola,

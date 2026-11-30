@@ -1,8 +1,16 @@
 # Versiones
 
-Versión actual: **0.10.5** (29/11/2026)
+Versión actual: **0.10.6** (30/11/2026)
 
 [SemVer](https://semver.org/lang/es/) 0.x hasta la entrega: cada pase de `dev` a `main` sube la versión acá y deja un tag `vX.Y.Z` en `main`.
+
+## 0.10.6 — 30/11/2026
+
+No cambia la cadena ni la billetera.
+
+- **Una caída de Redis ya no pierde transacciones** (#133, BC-126), lo único que marcó la devolución de la 0.10.4. RabbitMQ 4 descarta el mensaje de una cola quorum entregado más de 20 veces, y el NCT lo devolvía a la cola en cada falla: con ~20 s sin Redis, la transacción quedaba «recibida» y las siguientes de la cuenta, en «nonce salteado».
+  - Ante una falla de la infraestructura se publica una copia del mensaje (con `x-reintento`) y se confirma el original: la copia no gasta el límite de entregas. Espera 1, 2, 4, 8 s… y se descarta a los ~5 minutos.
+  - Reconciliador en el ticker del NCT: las transacciones «recibida» de más de `RECONCILIAR_SEGUNDOS` (60) se vuelven a publicar cuando la cola `transacciones` está vacía (índice `tx:recibidas`; métrica `blockchain_tx_republicadas_total`).
 
 ## 0.10.5 — 29/11/2026
 

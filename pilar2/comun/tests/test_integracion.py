@@ -96,6 +96,54 @@ def test_si_falla_redis_el_mensaje_vuelve_hasta_que_se_procesa(cola, monkeypatch
     publicador.detener()
 
 
+def test_con_redis_caido_mas_de_20_s_el_mensaje_no_se_pierde(cola, monkeypatch):
+    """BC-126: RabbitMQ 4 descarta un mensaje de una cola quorum entregado más de 20 veces. Una caída de
+    Redis no gasta esas entregas: con reintentos cada 0,2 s, 22 s caído son unos 100 reintentos."""
+    monkeypatch.setattr("comun.rabbit.ESPERA_TRANSITORIO", 0.2)
+    monkeypatch.setattr("comun.rabbit.ESPERA_MAXIMA", 0.2)
+    monkeypatch.setattr("comun.rabbit.REINTENTOS_MAXIMOS", 1000)  # con esperas de 0,2 s, el tope llegaría antes
+    c = config.cargar("prueba")
+    publicador, consumidor = Rabbit(c, [cola]), Rabbit(c, [cola])
+    vuelve, intentos, procesados = time.monotonic() + 22, [], []
+
+    def redis_caido_22_s(mensaje):
+        intentos.append(mensaje)
+        if time.monotonic() < vuelve:
+            raise redis.ConnectionError("Redis no responde")
+        procesados.append(mensaje)
+
+    publicador.conectar()
+    consumir_en_hilo(consumidor, cola, redis_caido_22_s)
+    publicador.publicar(cola, {"tx": 1})
+    assert esperar(lambda: procesados, segundos=40)
+    assert procesados == [{"tx": 1}] and len(intentos) > 21
+    consumidor.detener()
+    publicador.detener()
+
+
+def test_tras_los_reintentos_maximos_el_mensaje_se_descarta(cola, monkeypatch):
+    """Lo que no se procesa en REINTENTOS_MAXIMOS se descarta (lo recupera el reconciliador del NCT)."""
+    monkeypatch.setattr("comun.rabbit.ESPERA_TRANSITORIO", 0)
+    monkeypatch.setattr("comun.rabbit.REINTENTOS_MAXIMOS", 3)
+    c = config.cargar("prueba")
+    publicador, consumidor = Rabbit(c, [cola]), Rabbit(c, [cola])
+    intentos = []
+
+    def redis_caido(mensaje):
+        intentos.append(mensaje)
+        raise redis.ConnectionError("Redis no responde")
+
+    publicador.conectar()
+    consumir_en_hilo(consumidor, cola, redis_caido)
+    publicador.publicar(cola, {"tx": 1})
+    assert esperar(lambda: len(intentos) == 4)
+    time.sleep(1)
+    assert len(intentos) == 4  # el primero y 3 reintentos
+    assert publicador.en_cola(cola) == 0
+    consumidor.detener()
+    publicador.detener()
+
+
 def test_health_del_servicio_con_rabbitmq_y_redis(tmp_path, monkeypatch, cola):
     monkeypatch.setenv("LOGS_DIR", str(tmp_path))
     servicio = Servicio("prueba", colas=[cola])

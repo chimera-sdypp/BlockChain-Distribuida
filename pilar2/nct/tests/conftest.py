@@ -20,9 +20,13 @@ class PublicadorFalso:
 
     def __init__(self):
         self.publicados, self.avisos = [], []
+        self.sin_entregar = 0  # lo que contesta en_cola (BC-126)
 
     def publicar(self, cola, mensaje):
         self.publicados.append((cola, mensaje))
+
+    def en_cola(self, cola):
+        return self.sin_entregar
 
     def avisar(self, exchange, clave, mensaje):
         self.avisos.append((clave, mensaje))

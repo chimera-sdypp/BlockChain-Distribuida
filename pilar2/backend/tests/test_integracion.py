@@ -277,6 +277,7 @@ def test_lote_deja_todas_en_la_cola_en_orden_y_recibidas_en_redis(entorno):
     assert [m["id"] for m in mensajes] == ids
     assert [m["nonce"] for m in mensajes] == list(range(1, 51)) + [1]
     assert all(redis.hget(f"tx:{id_}", "estado") == "recibida" for id_ in ids)
+    assert set(redis.zrange("tx:recibidas", 0, -1)) == set(ids)  # BC-126: el NCT las republica si se pierden
 
 
 def test_lote_con_una_ya_recibida_no_crea_ninguna(entorno):
@@ -290,6 +291,7 @@ def test_lote_con_una_ya_recibida_no_crea_ninguna(entorno):
 
     assert respuesta.status_code == 409 and set(respuesta.json()["errores"]) == {"2"}
     assert not redis.exists(f"tx:{cuerpo[0]['id']}", f"tx:{cuerpo[1]['id']}")
+    assert redis.zrange("tx:recibidas", 0, -1) == [cuerpo[2]["id"]]
     assert len(recibir(cola, 2, segundos=2)) == 1
 
 

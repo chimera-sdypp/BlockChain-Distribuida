@@ -62,7 +62,8 @@ return 1
 #   - BC-93: un alta de una cuenta que ya está en `cuentas` o con otra alta en camino se rechaza; si no, queda en
 #     `altas:en_camino` en el mismo paso (dos altas seguidas, en dos réplicas o destrabadas de la espera, no pasan).
 #   - BC-94: la rechazada vence a los ARGV[6] segundos.
-# KEYS: tx:<id>, saldos, comprometido, tx:pendientes, nonces, cuentas, tx:en_espera, altas:en_camino.
+#   - BC-126: deja de estar en tx:recibidas al aceptarla, al rechazarla o al ponerla en espera.
+# KEYS: tx:<id>, saldos, comprometido, tx:pendientes, nonces, cuentas, tx:en_espera, altas:en_camino, tx:recibidas.
 # ARGV: id, motivo si la firma no sirve (o vacío), ahora, 1 si es un acta, motivo de un alta repetida, guarda.
 # Devuelve {estado de la tx, (id, estado, motivo) de cada una que cambió…}.
 LUA_VALIDAR = """
@@ -73,6 +74,7 @@ end
 local function rechazar(id, motivo)
   redis.call('HSET', 'tx:' .. id, 'estado', 'rechazada', 'motivo', motivo)
   redis.call('EXPIRE', 'tx:' .. id, ARGV[6])
+  redis.call('ZREM', KEYS[9], id)
   anotar(id, 'rechazada', motivo)
 end
 local function aceptar(id)
@@ -99,6 +101,7 @@ local function aceptar(id)
     redis.call('HINCRBY', KEYS[3], origen, monto)
   end
   redis.call('HSET', clave, 'estado', 'pendiente')
+  redis.call('ZREM', KEYS[9], id)
   redis.call('HSET', KEYS[5], origen, nonce)
   redis.call('RPUSH', KEYS[4], id)
   anotar(id, 'pendiente', '')
@@ -121,6 +124,7 @@ local espera = 'espera:' .. origen
 if nonce > ultimo + 1 then
   redis.call('ZADD', espera, nonce, id)
   redis.call('ZADD', KEYS[7], ARGV[3], id)
+  redis.call('ZREM', KEYS[9], id)
   return {'en_espera'}
 end
 local propio = aceptar(id) and 'pendiente' or 'rechazada'
@@ -357,6 +361,8 @@ return ARGV[2]
 TAREA_ACTUAL, TICKER = contrato.TAREA_ACTUAL, "ticker"
 COLA_TAREAS = contrato.COLAS[1]  # tareas
 VENTANA, TX_POR_CAJA, TAREA_VENCE, ESPERA_NONCE = 30, 1000, 600, 60
+RECONCILIAR = 60  # BC-126: una «recibida» con esta antigüedad, con la cola vacía, perdió su mensaje
+RECONCILIAR_POR_TIC = 1000
 
 BLOQUES = Counter("blockchain_bloques", "Bloques confirmados por esta réplica del NCT")
 TIEMPO_BLOQUE = Histogram("blockchain_tiempo_bloque_segundos", "Desde que se arma la caja hasta que su bloque se confirma",
@@ -374,6 +380,8 @@ DIVERGENCIAS = Counter("blockchain_estado_divergencias", "Valores del caché de 
                        "(y se corrigieron)", ["campo"])
 CADENA_PROBLEMAS = Counter("blockchain_cadena_problemas", "Bloques de la cadena que no cumplen las reglas del "
                            "contrato (alguien los tocó en Redis)")
+TX_REPUBLICADAS = Counter("blockchain_tx_republicadas", "Transacciones «recibida» que perdieron su mensaje y el NCT "
+                          "volvió a publicar (BC-126)")
 SACADAS = Counter("blockchain_tx_sacadas_de_caja", "Transacciones validadas que no valían contra la cadena al "
                   "armar el bloque (el caché estaba mal o la cuenta se dio de baja)")
 
@@ -423,7 +431,7 @@ class Nct:
                  ventana=VENTANA, tx_por_caja=TX_POR_CAJA, tarea_vence=TAREA_VENCE, espera_nonce=ESPERA_NONCE,
                  fondo_epoca=contrato.FONDO_EPOCA, tarea_guarda=contrato.TAREA_GUARDA,
                  rechazada_guarda=contrato.RECHAZADA_GUARDA, emergencia=contrato.EMERGENCIA_SEGUNDOS, revisar_cada=60,
-                 snapshot_cada=100, prefijo_minimo=1):
+                 snapshot_cada=100, prefijo_minimo=1, reconciliar=RECONCILIAR):
         self.redis, self.publicador = redis, publicador
         self.saldos_iniciales = SALDOS_INICIALES if saldos_iniciales is None else saldos_iniciales
         self.organizador = organizador
@@ -432,6 +440,7 @@ class Nct:
         self.ventana, self.tx_por_caja, self.tarea_vence = ventana, tx_por_caja, tarea_vence
         self.espera_nonce, self.fondo_epoca, self.tarea_guarda = espera_nonce, fondo_epoca, tarea_guarda
         self.rechazada_guarda = rechazada_guarda  # BC-94: cuánto dura una tx rechazada en Redis
+        self.reconciliar_despues = reconciliar  # BC-126
         # BC-73: una tarea sin bloque vence a los `emergencia` segundos (0 = sólo a los `tarea_vence`) y se
         # rearma la misma caja; el TrP le baja un carácter por cada `emergencia` desde que se armó la caja.
         self.emergencia = emergencia
@@ -496,14 +505,14 @@ class Nct:
             # El backend la guarda en Redis antes de publicarla: si no está, este NCT le habla a un
             # Redis que no es el primario de verdad (uno que acaba de reiniciar, en un failover).
             # Se sueltan las conexiones, para volver a preguntarle a Sentinel, y el mensaje vuelve a
-            # la cola (comun/rabbit.py). Las colas quorum lo descartan tras 20 entregas.
+            # la cola (comun/rabbit.py: se reintenta unos 5 minutos; BC-126).
             self.redis.connection_pool.disconnect()
             raise redis_errores.ConnectionError(f"la transacción {id_} no está en Redis")
         problema = "" if guardada.get("estado") != "recibida" else self._problema(id_, guardada)
         acta = "1" if contrato.es_acta({"id": id_, "origen": guardada.get("origen")}) else "0"
         estado, *cambios = self._validar(
             keys=[contrato.TX.format(id_), contrato.SALDOS, contrato.COMPROMETIDO, contrato.PENDIENTES,
-                  contrato.NONCES, contrato.CUENTAS, contrato.EN_ESPERA, contrato.ALTAS_EN_CAMINO],
+                  contrato.NONCES, contrato.CUENTAS, contrato.EN_ESPERA, contrato.ALTAS_EN_CAMINO, contrato.RECIBIDAS],
             args=[id_, problema, time.time(), acta, estado_cadena.ALTA_REPETIDA, self.rechazada_guarda])
         if estado == "en_espera":
             log.info("Transacción %s: su nonce llegó antes que el anterior, espera su turno", id_)
@@ -565,6 +574,35 @@ class Nct:
             self._avisar_estado(id_, "rechazada", NONCE_SALTEADO)
         return rechazadas
 
+    def reconciliar(self, ahora=None):
+        """BC-126: vuelve a publicar en `transacciones` las «recibida» de hace más de `reconciliar_despues` segundos.
+
+        Sólo con la cola vacía: si quedan mensajes sin entregar, todavía pueden ser los de ellas (un bulk grande
+        tarda minutos en pasar) y publicarlas de nuevo sólo duplicaría trabajo. Con la cola vacía, una «recibida»
+        vieja perdió su mensaje (los reintentos se agotaron con la infraestructura caída). Si no lo perdió (lo
+        tiene un consumidor ahora mismo), el duplicado no hace daño: `validar` no cambia una que ya no está
+        «recibida». La hora en tx:recibidas se renueva, para no publicarla en cada ventana. Devuelve los ids.
+        """
+        ahora = time.time() if ahora is None else ahora
+        viejas = self.redis.zrangebyscore(contrato.RECIBIDAS, "-inf", ahora - self.reconciliar_despues,
+                                          start=0, num=RECONCILIAR_POR_TIC)
+        if not viejas or self.publicador.en_cola(contrato.COLAS[0]):
+            return []
+        republicadas = []
+        for id_ in viejas:
+            guardada = self.redis.hgetall(contrato.TX.format(id_))
+            if guardada.get("estado") != "recibida":  # ya no existe (el backend la borró) o ya se validó
+                self.redis.zrem(contrato.RECIBIDAS, id_)
+                continue
+            self.publicador.publicar(contrato.COLAS[0], {"id": id_})  # `validar` lee el resto de tx:<id>
+            self.redis.zadd(contrato.RECIBIDAS, {id_: ahora}, xx=True)
+            republicadas.append(id_)
+        if republicadas:
+            TX_REPUBLICADAS.inc(len(republicadas))
+            log.warning("%d transacciones seguían «recibida» sin mensaje en la cola: se vuelven a publicar",
+                        len(republicadas))
+        return republicadas
+
     # ── BC-25: cajas y tareas ──
 
     def tic(self):
@@ -573,6 +611,10 @@ class Nct:
         if not self.redis.set(TICKER, marca, nx=True, ex=max(1, self.ventana - 1)):
             return False
         self.vencer_espera()
+        try:
+            self.reconciliar()
+        except Exception:
+            log.exception("No se pudieron revisar las transacciones «recibida»; se reintenta en la próxima ventana")
         if self.revisar_cada and time.time() - self._ultima_revision >= self.revisar_cada:
             self.revisar_cache()
         self.cerrar_cajas()
@@ -936,7 +978,8 @@ def main():
               emergencia=config.entero("EMERGENCIA_SEGUNDOS", contrato.EMERGENCIA_SEGUNDOS),
               revisar_cada=config.entero("REVISAR_ESTADO_SEGUNDOS", 60),
               snapshot_cada=config.entero("SNAPSHOT_CADA", 100),
-              prefijo_minimo=leer_prefijo_minimo())
+              prefijo_minimo=leer_prefijo_minimo(),
+              reconciliar=config.entero("RECONCILIAR_SEGUNDOS", RECONCILIAR))
     nct.cargar_genesis()
     nct.arrancar()
     servicio.servir_http(en_hilo=True)

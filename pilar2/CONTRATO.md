@@ -269,6 +269,7 @@ Un `sin_solucion` no se puede verificar: es el *block withholding attack* de los
 | `nonces` | hash | cuenta → último nonce aceptado (pendiente o confirmado). `emision` → la última carga |
 | `espera:<cuenta>` | sorted set | Las transacciones de la cuenta que llegaron antes que un nonce anterior (score = nonce). Las destraba el NCT al aceptar el que falta |
 | `tx:en_espera` | sorted set | id → cuándo entró en espera; el ticker rechaza las que esperan de más (`nonce salteado`) |
+| `tx:recibidas` | sorted set | id → cuándo la recibió el backend. Sale al validarla, rechazarla o ponerla en espera. Si una sigue ahí después de `RECONCILIAR_SEGUNDOS` y la cola `transacciones` está vacía, el NCT la vuelve a publicar (BC-126) |
 | `tx:pendientes` | lista | Las transacciones validadas que esperan caja |
 | `comprometido` | hash | cuenta → suma de sus transacciones validadas que todavía no entraron en un bloque. Lo suma el NCT al validar y lo resta al confirmar: lo disponible es `saldos − comprometido` |
 | `cajas` | lista | Una caja como mucho (BC-89): una lista JSON de ids (`["a1…", "b2…"]`), de como mucho `TX_POR_CAJA`. Es la que se está minando o la próxima: el NCT la saca recién al confirmar su bloque, y recién ahí cierra la siguiente con lo que espera en `tx:pendientes` |

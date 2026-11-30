@@ -1,6 +1,7 @@
 """Lo que usan los tests del NCT: transacciones recibidas, una tarea en curso y un minero que la resuelve."""
 
 import json
+import time
 
 from comun import contrato
 from comun.tests.claves import CUENTA, PRIVADA, Billetera, cuenta, cadena_actual
@@ -11,6 +12,7 @@ BILLETERA = Billetera()  # la vacía conftest.py antes de cada test
 def guardar_recibida(redis, tx):
     """Lo que dejan el backend en Redis y en la cola `transacciones`."""
     redis.hset(f"tx:{tx['id']}", mapping={**{k: v for k, v in tx.items() if k != "id"}, "estado": "recibida"})
+    redis.zadd("tx:recibidas", {tx["id"]: time.time()})
     return tx
 
 

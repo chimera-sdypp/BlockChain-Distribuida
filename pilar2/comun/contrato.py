@@ -44,6 +44,8 @@ NONCES = "nonces"                    # cuenta → último nonce aceptado (pendie
                                      # carga o acta del organizador
 ESPERA = "espera:{}"                 # sorted set por cuenta: las que llegaron antes que un nonce anterior (score = nonce)
 EN_ESPERA = "tx:en_espera"           # sorted set: id → cuándo entró en espera (para rechazar las que no se destraban)
+RECIBIDAS = "tx:recibidas"           # sorted set: id → cuándo la recibió el backend (o la republicó el NCT), mientras
+                                     # esté «recibida» y no en espera (BC-126: para republicar las que perdió la cola)
 SHARES = "shares:{}"                 # sorted set de la época: minero → shares aceptados (ZINCRBY)
 SHARES_TAREA = "tarea:{}:shares"     # conjunto «minero:nonce» de la tarea, para descartar los repetidos
 TAREA_SIN_SOLUCION = "tarea:{}:sin_solucion"  # conjunto con los rangos que volvieron sin solución (TrP)

@@ -36,6 +36,8 @@ saldos[origen] − comprometido[origen] ≥ monto
 
 Los pasos 2 a 4 pasan en **un script Lua**: así, dos réplicas que validan a la vez dos transacciones del mismo origen no pueden gastar dos veces el mismo saldo ni aceptar dos veces el mismo nonce. Una rechazada no gasta el nonce. Si la transacción ya no está «recibida» (RabbitMQ la volvió a entregar porque un pod murió antes del ack), el script no cambia nada y sólo se repite el aviso.
 
+**Si se pierde el mensaje (BC-126).** Con Redis caído, cada mensaje se reintenta con espera creciente (1, 2, 4, 8 s…) durante unos 5 minutos, publicando una copia en vez de devolverlo: así no gasta el límite de 20 entregas que RabbitMQ 4 les pone a las colas quorum. Si aun así se pierde, la transacción sigue en `tx:recibidas` y el ticker la vuelve a publicar cuando la cola está vacía y pasaron `RECONCILIAR_SEGUNDOS` (60).
+
 ## Cajas y tareas (BC-25)
 
 - **Ticker:** cada `VENTANA_SEGUNDOS` (30), una sola réplica (lock `ticker` con `SET NX EX`) cierra una caja. No se arma un bloque por transacción, sino uno con todo lo que esperaba.
@@ -82,6 +84,7 @@ Al arrancar, si `cadena` está vacía, un Lua carga el bloque génesis (`previou
 | `ORGANIZADOR_CLAVE` | — | La cuenta del organizador: sólo sus cargas entran |
 | `PREFIJO_MINIMO` | 6 | El piso de prefijo que se escribe en el génesis (v4, BC-97): un bloque con menos no vale. Sólo cuenta al crear la cadena |
 | `ESPERA_NONCE_SEGUNDOS` | 60 | Cuánto espera una transacción con el nonce adelantado |
+| `RECONCILIAR_SEGUNDOS` | 60 | Una «recibida» más vieja que esto, con la cola `transacciones` vacía, perdió su mensaje: el ticker la vuelve a publicar (BC-126) |
 | `FONDO_EPOCA` | 100 | Lo que se reparte por época entre los que mandaron shares |
 | `VENTANA_SEGUNDOS` | 30 | Cada cuánto se cierran cajas |
 | `TX_POR_CAJA` | 1000 | Transacciones por bloque, como mucho. Con `SEGUNDOS_POR_BLOQUE` del TrP da la capacidad: 1000 / 60 ≈ 16 tx/s |
@@ -90,7 +93,7 @@ Al arrancar, si `cadena` está vacía, un Lua carga el bloque génesis (`previou
 | `TAREA_GUARDA_SEGUNDOS` | 3600 | Cuánto queda en Redis una tarea terminada, con sus conjuntos (BC-70) |
 | `WAIT_REPLICAS` · `WAIT_MS` | 1 · 1000 | Cuántas réplicas de Redis esperar antes de avisar (0 en local y en el CI) |
 
-Métricas: `blockchain_bloques_total`, `blockchain_tiempo_bloque_segundos` (desde que se publica la tarea hasta que se confirma), `blockchain_tx_pendientes`, `blockchain_tx_en_cajas` (las dos réplicas reportan lo mismo: usar `max`) `blockchain_bloques_sin_replica_total`, `blockchain_tx_rechazadas_total{motivo}` y `blockchain_tx_por_bloque_maximo` (`TX_POR_CAJA`; Grafana la divide por el tiempo esperado y la grafica como «capacidad» junto a las recibidas).
+Métricas: `blockchain_bloques_total`, `blockchain_tiempo_bloque_segundos` (desde que se publica la tarea hasta que se confirma), `blockchain_tx_pendientes`, `blockchain_tx_en_cajas` (las dos réplicas reportan lo mismo: usar `max`) `blockchain_bloques_sin_replica_total`, `blockchain_tx_rechazadas_total{motivo}`, `blockchain_tx_republicadas_total` (BC-126) y `blockchain_tx_por_bloque_maximo` (`TX_POR_CAJA`; Grafana la divide por el tiempo esperado y la grafica como «capacidad» junto a las recibidas).
 
 ## Ejecutar y probar (desde `pilar2/`)
 

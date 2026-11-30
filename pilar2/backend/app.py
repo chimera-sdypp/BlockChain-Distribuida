@@ -60,19 +60,22 @@ return 'aceptada'
 """
 
 # Crea los tx:<id> «recibida» sólo si no existía ninguno: todo o nada, también en un lote. Atómico:
-# dos backends que reciben la misma transacción a la vez no la encolan dos veces.
-# KEYS: tx:<id>…  ARGV: n campos por transacción y después campo, valor… de cada una, en el orden de KEYS.
-# Devuelve los índices (desde 1) de las que ya existían; vacío si las creó.
+# dos backends que reciben la misma transacción a la vez no la encolan dos veces. Las anota en
+# tx:recibidas con la hora (BC-126): si su mensaje se pierde, el NCT la vuelve a publicar.
+# KEYS: tx:<id>…, tx:recibidas.  ARGV: n campos por transacción, ahora y después campo, valor… de cada
+# una, en el orden de KEYS. Devuelve los índices (desde 1) de las que ya existían; vacío si las creó.
 LUA_CREAR = """
+local txs = #KEYS - 1
 local repetidas = {}
-for i, clave in ipairs(KEYS) do
-  if redis.call('EXISTS', clave) == 1 then repetidas[#repetidas + 1] = i end
+for i = 1, txs do
+  if redis.call('EXISTS', KEYS[i]) == 1 then repetidas[#repetidas + 1] = i end
 end
 if #repetidas > 0 then return repetidas end
 local n = tonumber(ARGV[1])
-for i, clave in ipairs(KEYS) do
-  local base = 1 + (i - 1) * 2 * n
-  for j = base + 1, base + 2 * n, 2 do redis.call('HSET', clave, ARGV[j], ARGV[j + 1]) end
+for i = 1, txs do
+  local base = 2 + (i - 1) * 2 * n
+  for j = base + 1, base + 2 * n, 2 do redis.call('HSET', KEYS[i], ARGV[j], ARGV[j + 1]) end
+  redis.call('ZADD', KEYS[txs + 1], ARGV[2], string.sub(KEYS[i], 4))
 end
 return repetidas
 """
@@ -204,7 +207,8 @@ def agregar_rutas(app, redis, publicador, cola=contrato.COLAS[0], lote_maximo=LO
         claves = [contrato.TX.format(tx["id"]) for tx in txs]
         campos = [str(x) for tx in txs for campo in CAMPOS_TX for x in (campo, tx[campo])]
         try:
-            repetidas = crear(keys=claves, args=[len(CAMPOS_TX) + 1, *_con_estado(campos)])
+            repetidas = crear(keys=[*claves, contrato.RECIBIDAS],
+                              args=[len(CAMPOS_TX) + 1, time.time(), *_con_estado(campos)])
         except redislib.RedisError as error:
             log.error("Redis no respondió al guardar %d transacciones: %r", len(txs), error)
             raise NoDisponible("Redis no disponible", []) from error
@@ -227,7 +231,7 @@ def agregar_rutas(app, redis, publicador, cola=contrato.COLAS[0], lote_maximo=LO
 
     def _borrar(*claves):
         try:
-            redis.delete(*claves)
+            redis.pipeline().delete(*claves).zrem(contrato.RECIBIDAS, *(c[3:] for c in claves)).execute()
         except redislib.RedisError:
             log.exception("No se pudieron borrar %d transacciones de Redis", len(claves))
 
